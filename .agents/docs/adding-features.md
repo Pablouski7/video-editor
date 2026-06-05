@@ -4,16 +4,22 @@
 
 ```
 src/
-  App.tsx                    # UI — añadir controles visuales aquí
+  App.tsx                    # Orquestador — conecta paneles con useVideoEditor
+  components/                # Paneles y modales UI
+    InspectorPanel.tsx       # Propiedades del clip seleccionado
+    TimelinePanel.tsx        # Timeline multi-pista
+    MediaSidebar.tsx         # Panel lateral de assets
+    ExportModal.tsx / ExportSettingsModal.tsx
+    AssetPreviewModal.tsx / ContextMenu.tsx
   hooks/useVideoEditor.ts    # Lógica de estado — añadir acciones aquí
   types/editor.ts            # Tipos — extender interfaces aquí
   utils/
     audioProcessor.ts        # Lógica Web Audio API
+    thumbnailGenerator.ts    # Miniaturas de video
     videoProcessor.ts        # Renderizado canvas
     videoExporter.ts         # Pipeline de exportación
+    waveformGenerator.ts     # Datos de forma de onda
 ```
-
-No existe `src/components/` — si el componente a añadir es complejo, considerar extraer el archivo primero.
 
 ---
 
@@ -21,7 +27,7 @@ No existe `src/components/` — si el componente a añadir es complejo, consider
 
 1. **Tipo**: Añadir el campo a `VideoFilters` en `src/types/editor.ts`.
 2. **Render**: Actualizar `applyFiltersToContext()` en `src/utils/videoProcessor.ts` para incluir el filtro CSS.
-3. **UI**: Añadir un control slider en el inspector de `App.tsx` (sección de filtros del clip seleccionado).
+3. **UI**: Añadir un control slider en `src/components/InspectorPanel.tsx` (sección de filtros del clip seleccionado).
 4. **Default**: Añadir el valor por defecto en `DEFAULT_FILTERS` en `src/hooks/useVideoEditor.ts`.
 
 ---
@@ -30,33 +36,33 @@ No existe `src/components/` — si el componente a añadir es complejo, consider
 
 1. **Tipo**: Añadir el valor a `TransitionType` en `src/types/editor.ts`.
 2. **Render**: Añadir el bloque `else if (transType === '...')` en `renderEditorFrame()` en `src/utils/videoProcessor.ts`.
-3. **UI**: Añadir la opción en el selector de transiciones del inspector en `App.tsx`.
+3. **UI**: Añadir la opción en el selector de transiciones del inspector en `src/components/InspectorPanel.tsx`.
 
 ---
 
 ## Añadir una nueva acción al timeline (clip)
 
 1. **Tipo**: Actualizar la interface del clip en `src/types/editor.ts` si hay nuevos campos.
-2. **Hook**: Añadir la función de modificación en `useVideoEditor.ts` y exportarla desde el hook.
-3. **UI**: Conectar la función al control de UI correspondiente en `App.tsx`.
+2. **Hook**: Añadir la función de modificación en `useVideoEditor.ts` y exportarla desde el hook. Llamar `captureSnapshot()` antes de la mutación para que undo/redo funcione.
+3. **UI**: Conectar la función al control de UI correspondiente en el componente relevante de `src/components/`.
 
 ---
 
 ## Añadir una nueva pista al timeline
 
-El timeline soporta actualmente tres pistas: video, audio, y texto.
+El timeline soporta actualmente: video (multi-pista vía `trackIndex`), audio, y texto. Las imágenes se tratan como `VideoClip` con `clipType: 'image'`.
 
-Para añadir una nueva (p.ej. imágenes estáticas):
+Para añadir una pista de tipo completamente nuevo:
 1. Crear el tipo en `src/types/editor.ts` (similar a `TextOverlay`).
-2. Añadir estado + CRUD en `useVideoEditor.ts` (`useState`, acciones).
+2. Añadir estado + CRUD en `useVideoEditor.ts` (`useState`, acciones). Incluir `captureSnapshot()` antes de mutaciones.
 3. Renderizar en `renderEditorFrame()` en `videoProcessor.ts`.
-4. Añadir la pista visual en la sección de timeline de `App.tsx`.
+4. Añadir la pista visual en `src/components/TimelinePanel.tsx`.
 
 ---
 
 ## Extraer un componente de `App.tsx`
 
-`App.tsx` es actualmente un monolito (~1300 líneas). Si se extrae lógica:
+`App.tsx` (~473 líneas) ya tiene los paneles principales extraídos en `src/components/`. Si se extrae lógica adicional:
 
 - Componentes visuales → `src/components/NombreComponente.tsx`
 - Lógica con estado → `src/hooks/useNombreHook.ts`

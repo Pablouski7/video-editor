@@ -28,13 +28,23 @@ Los scripts de npm están disponibles solo dentro del contenedor:
 
 ```
 src/
-  App.tsx                   # UI completa: panel de assets, preview canvas, timeline, inspector
-  hooks/useVideoEditor.ts   # Estado global: clips, playback, zoom, selección
-  types/editor.ts           # Tipos compartidos: MediaAsset, VideoClip, AudioClip, TextOverlay
+  App.tsx                          # Orquestador (~473 líneas): ensambla los paneles
+  components/
+    AssetPreviewModal.tsx          # Modal de previsualización de assets
+    ContextMenu.tsx                # Menú contextual del timeline
+    ExportModal.tsx                # Modal de exportación
+    ExportSettingsModal.tsx        # Modal de configuración de export
+    InspectorPanel.tsx             # Inspector de propiedades del clip seleccionado
+    MediaSidebar.tsx               # Panel lateral de assets/efectos/transiciones
+    TimelinePanel.tsx              # Timeline multi-pista con drag-and-drop
+  hooks/useVideoEditor.ts          # Estado global: clips, playback, undo/redo, marcadores
+  types/editor.ts                  # Tipos compartidos: MediaAsset, VideoClip, AudioClip, TextOverlay, ClipTransform, TimelineMarker
   utils/
-    audioProcessor.ts       # Singleton Web Audio API (mezcla, volumen, fades)
-    videoProcessor.ts       # renderEditorFrame() — dibuja un frame en canvas
-    videoExporter.ts        # Exporta el proyecto via MediaRecorder + canvas.captureStream()
+    audioProcessor.ts              # Singleton Web Audio API (mezcla, volumen, fades)
+    thumbnailGenerator.ts          # Genera miniaturas JPEG para clips de video
+    videoProcessor.ts              # renderEditorFrame() — dibuja un frame en canvas
+    videoExporter.ts               # Exporta el proyecto via MediaRecorder + canvas.captureStream()
+    waveformGenerator.ts           # Genera datos de forma de onda para clips de audio
 ```
 
 ## Flujo de datos clave
@@ -55,5 +65,5 @@ src/
 
 - Export en tiempo real (MediaRecorder): no más rápido que 1× velocidad.
 - No hay CI ni tests automatizados.
-- No hay `src/components/` — todo está en `App.tsx` (monolito de ~1300 líneas).
+- `App.tsx` es el orquestador (~473 líneas); la UI está repartida en `src/components/`.
 - FFmpeg.wasm y WebCodecs están listados en arquitectura pero NO están implementados; el pipeline actual usa canvas + MediaRecorder.

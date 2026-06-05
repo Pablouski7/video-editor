@@ -16,39 +16,64 @@ Editor de video web de alto rendimiento para Ubuntu, que usa APIs de browser mod
 
 ## Módulos
 
-### `src/App.tsx` (~1300 líneas)
-Componente raíz que contiene toda la UI:
-- Panel lateral izquierdo: lista de assets importados, tabs (Media / Effects / Transitions)
-- Preview central: `<canvas>` de renderizado + controles de reproducción
-- Inspector derecho: edición de propiedades del clip/overlay seleccionado
-- Timeline inferior: pistas de video, audio y texto con drag-and-drop
+### `src/App.tsx` (~473 líneas)
+Componente orquestador: ensambla los paneles y pasa estado/callbacks hacia abajo.
+
+### `src/components/`
+Componentes extraídos de `App.tsx`:
+
+| Archivo | Responsabilidad |
+|---|---|
+| `AssetPreviewModal.tsx` | Modal de previsualización de assets antes de añadir al timeline |
+| `ContextMenu.tsx` | Menú contextual del timeline (split, delete, ripple delete) |
+| `ExportModal.tsx` | Modal de exportación con progress bar |
+| `ExportSettingsModal.tsx` | Modal de configuración de export (resolución, FPS, formato) |
+| `InspectorPanel.tsx` | Inspector de propiedades del clip/overlay seleccionado |
+| `MediaSidebar.tsx` | Panel lateral: lista de assets, tabs Media/Effects/Transitions |
+| `TimelinePanel.tsx` | Timeline multi-pista con drag-and-drop, marcadores y waveforms |
 
 ### `src/hooks/useVideoEditor.ts`
 Estado global del editor. Exporta:
 
 | Función | Qué hace |
 |---|---|
-| `addAsset(file)` | Crea `MediaAsset` con `HTMLVideoElement`/`HTMLAudioElement` cacheado |
+| `addAsset(file)` | Crea `MediaAsset` (video, audio o imagen) con elemento HTML cacheado |
+| `deleteAsset(id)` | Elimina asset y libera `URL.revokeObjectURL()` |
 | `addVideoClip(assetId)` | Añade clip al timeline en la posición del playhead |
+| `updateVideoClip(id, changes)` | Actualiza campos de un clip de video |
 | `splitVideoClip(clipId, time)` | Divide un clip en dos en el punto indicado |
 | `addAudioClip(assetId)` | Añade clip de audio al timeline |
+| `updateAudioClip(id, changes)` | Actualiza campos de un clip de audio |
 | `addTextOverlay()` | Añade un text overlay de 3 s por defecto |
+| `updateTextOverlay(id, changes)` | Actualiza campos de un text overlay |
+| `deleteClip(id, type)` | Elimina clip de video/audio/texto |
+| `deleteClipRipple(id, type)` | Elimina clip y desplaza a la izquierda todos los clips posteriores |
 | `togglePlay()` | Play/pausa — dispara el RAF loop |
 | `seek(time)` | Mueve el playhead y sincroniza todos los elementos media |
-| `deleteClip(id, type)` | Elimina clip de video/audio/texto |
+| `setZoom(pxPerSec)` | Ajusta el zoom del timeline (min 15, max 300 px/s) |
+| `selectElement(id, type)` | Selecciona un clip/overlay para el inspector |
+| `addMarker(time)` | Añade un marcador en la posición indicada |
+| `removeMarker(id)` | Elimina un marcador |
 | `clearTimeline()` | Destruye todos los assets y resetea el estado |
+| `undo()` | Deshace la última acción (historial de snapshots) |
+| `redo()` | Rehace la acción deshecha |
+| `captureSnapshot()` | Captura el estado actual para el historial de undo/redo |
 
 **RAF loop** (`playLoop`): corre en `requestAnimationFrame`, llama a `syncMediaElements()` + `renderEditorFrame()` cada frame. El estado React de `currentTime` se sincroniza a ~12 fps (throttle de 80 ms) para no saturar el renderer.
 
 ### `src/types/editor.ts`
 Tipos canónicos del proyecto:
 
-- `MediaAsset` — archivo importado + elemento HTML cacheado
-- `VideoClip` — segmento de video en el timeline (con `startInTimeline`, `startInMedia`, `filters`, `transition`)
+- `MediaAsset` — archivo importado (`'video' | 'audio' | 'image'`) + elemento HTML cacheado; incluye `waveformData` y `thumbnails`
+- `VideoFilters` — brightness/contrast/saturation/grayscale/sepia/invert/blur
+- `ClipTransform` — crop/pan/zoom (cropX/Y/W/H, panX/Y, scale); `DEFAULT_TRANSFORM` exportado
+- `TransitionType` — `'none' | 'fade-black' | 'crossfade' | 'slide-left' | 'zoom-in' | 'wipe-right' | 'push-up'`
+- `VideoClip` — segmento en el timeline; incluye `trackIndex`, `clipType` (`'video'|'image'`), `transform`, `pip` (para Picture-in-Picture)
 - `AudioClip` — segmento de audio en el timeline
 - `TextOverlay` — texto superpuesto con posición y estilo
-- `TimelineState` — playhead, duración, zoom, selección
-- `VideoFilters` — brightness/contrast/saturation/grayscale/sepia/invert/blur
+- `EditorSnapshot` — snapshot completo del estado para undo/redo
+- `TimelineMarker` — marcador en el timeline (`id`, `time`)
+- `TimelineState` — playhead, duración, zoom, selección, `markers`
 
 ### `src/utils/audioProcessor.ts`
 Singleton `AudioProcessor`. Gestiona un grafo Web Audio API:
@@ -67,7 +92,13 @@ Funciones puras de renderizado canvas:
 - `drawVideoFrame(ctx, videoEl, w, h, filters)` — dibuja un frame con CSS filters
 - `applyFiltersToContext(ctx, filters)` — convierte `VideoFilters` a string CSS filter
 
-Transiciones implementadas: `fade-black`, `crossfade`, `slide-left`.
+Transiciones implementadas: `fade-black`, `crossfade`, `slide-left`, `zoom-in`, `wipe-right`, `push-up`.
+
+### `src/utils/thumbnailGenerator.ts`
+Genera miniaturas JPEG (data URLs) de clips de video para mostrar en el timeline. Se invoca al importar assets de video.
+
+### `src/utils/waveformGenerator.ts`
+Genera datos de forma de onda (`Float32Array`) para assets de audio. Se invoca al importar assets de audio y se almacena en `MediaAsset.waveformData`.
 
 ### `src/utils/videoExporter.ts`
 `exportVideoProject(options)` — exporta el proyecto en tiempo real:

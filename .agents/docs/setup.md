@@ -8,6 +8,10 @@
 
 ## Instalación local
 
+> **IMPORTANTE:** `node_modules/` está vacío y no hay permisos para instalar paquetes localmente. Usar Docker (ver más abajo).
+
+Si el entorno tiene npm disponible:
+
 ```bash
 cd /home/pablo-herrera/apps/video-editor
 npm install
@@ -48,7 +52,7 @@ index.html          # Entry point HTML con título y viewport
 vite.config.ts      # Config Vite (plugin React, host 0.0.0.0)
 tsconfig.json       # Config TypeScript estricto
 src/main.tsx        # Mount de React a #root
-src/App.tsx         # Componente raíz (toda la UI)
+src/App.tsx         # Componente orquestador (ensambla paneles de src/components/)
 src/index.css       # Estilos globales y variables CSS
 ```
 

@@ -18,9 +18,10 @@
 
 ## Estructura de componentes
 
-- No existe `src/components/` — toda la UI está en `App.tsx`.
-- Si se extrae lógica de UI, va como hook en `src/hooks/`.
-- Si se extrae lógica de processing/rendering, va como utilidad en `src/utils/`.
+- `src/App.tsx` es el orquestador; los paneles están en `src/components/`.
+- Componentes visuales extraídos → `src/components/NombreComponente.tsx`.
+- Si se extrae lógica con estado → `src/hooks/useNombreHook.ts`.
+- Si se extrae lógica de processing/rendering → `src/utils/nombreUtil.ts`.
 
 ## Estado y efectos
 
