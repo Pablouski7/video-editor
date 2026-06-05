@@ -6,6 +6,7 @@ interface ContextMenuProps {
   timeline: TimelineState;
   splitVideoClip: (clipId: string, time: number) => void;
   deleteClip: (id: string, type: 'video' | 'audio' | 'text') => void;
+  deleteClipRipple: (id: string, type: 'video' | 'audio' | 'text') => void;
   onClose: () => void;
 }
 
@@ -14,6 +15,7 @@ export default function ContextMenu({
   timeline,
   splitVideoClip,
   deleteClip,
+  deleteClipRipple,
   onClose,
 }: ContextMenuProps) {
   if (!contextMenu) return null;
@@ -57,6 +59,16 @@ export default function ContextMenu({
         }}
       >
         <Trash2 size={14} style={{ marginRight: '8px', color: '#ff4a4a' }} /> Eliminar
+      </button>
+      <button
+        className="btn btn-secondary"
+        style={{ justifyContent: 'flex-start', padding: '6px 12px', fontSize: '0.85rem' }}
+        onClick={() => {
+          deleteClipRipple(contextMenu.id, contextMenu.type);
+          onClose();
+        }}
+      >
+        <Trash2 size={14} style={{ marginRight: '8px', color: '#ff8c00' }} /> Eliminar con desplazamiento
       </button>
     </div>
   );
