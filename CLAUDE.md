@@ -2,19 +2,27 @@
 
 ## Comandos
 
-```bash
-npm run dev       # Servidor de desarrollo (puerto 5173, expuesto en 0.0.0.0)
-npm run build     # Build de producción (tsc + vite build)
-npm run preview   # Previsualizar el build de producción
-npm run lint      # ESLint sobre .ts/.tsx
-```
-
-### Docker
+> **IMPORTANTE:** `node_modules/` está vacío y no hay permisos para instalar paquetes localmente.
+> **Todos los comandos deben ejecutarse dentro del contenedor Docker.**
 
 ```bash
-docker compose up --build   # Levanta la app en contenedor
-docker compose down         # Detiene y elimina el contenedor
+# Levantar el contenedor (expone el servidor de desarrollo en el puerto mapeado)
+docker compose up --build
+
+# Ejecutar comandos dentro del contenedor en ejecución
+docker compose exec app npm run build
+docker compose exec app npm run lint
+docker compose exec app npx tsc --noEmit   # type-check sin emitir
+
+# Detener el contenedor
+docker compose down
 ```
+
+Los scripts de npm están disponibles solo dentro del contenedor:
+- `npm run dev`     — servidor de desarrollo (puerto 5173, host 0.0.0.0)
+- `npm run build`   — build de producción (tsc + vite build)
+- `npm run preview` — previsualizar el build de producción
+- `npm run lint`    — ESLint sobre .ts/.tsx
 
 ## Arquitectura resumida
 
