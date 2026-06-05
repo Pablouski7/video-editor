@@ -5,12 +5,13 @@ interface InspectorPanelProps {
   selectedVideoClip: VideoClip | undefined;
   selectedAudioClip: AudioClip | undefined;
   selectedTextOverlay: TextOverlay | undefined;
-  updateVideoClip: (id: string, updates: Partial<VideoClip>) => void;
-  updateAudioClip: (id: string, updates: Partial<AudioClip>) => void;
-  updateTextOverlay: (id: string, updates: Partial<TextOverlay>) => void;
+  updateVideoClip: (id: string, updates: Partial<VideoClip>, skipHistory?: boolean) => void;
+  updateAudioClip: (id: string, updates: Partial<AudioClip>, skipHistory?: boolean) => void;
+  updateTextOverlay: (id: string, updates: Partial<TextOverlay>, skipHistory?: boolean) => void;
   deleteClip: (id: string, type: 'video' | 'audio' | 'text') => void;
   splitVideoClip: (clipId: string, time: number) => void;
   timeline: TimelineState;
+  captureSnapshot: () => void;
 }
 
 export default function InspectorPanel({
@@ -23,6 +24,7 @@ export default function InspectorPanel({
   deleteClip,
   splitVideoClip,
   timeline,
+  captureSnapshot,
 }: InspectorPanelProps) {
   return (
     <section className="inspector-panel">
@@ -46,7 +48,8 @@ export default function InspectorPanel({
               step="0.05"
               value={selectedVideoClip.volume}
               className="slider-custom"
-              onChange={(e) => updateVideoClip(selectedVideoClip.id, { volume: parseFloat(e.target.value) })}
+              onChange={(e) => updateVideoClip(selectedVideoClip.id, { volume: parseFloat(e.target.value) }, true)}
+              onPointerUp={() => captureSnapshot()}
             />
           </div>
 
@@ -84,8 +87,9 @@ export default function InspectorPanel({
               onChange={(e) =>
                 updateVideoClip(selectedVideoClip.id, {
                   filters: { ...selectedVideoClip.filters, brightness: parseFloat(e.target.value) },
-                })
+                }, true)
               }
+              onPointerUp={() => captureSnapshot()}
             />
           </div>
 
@@ -104,8 +108,9 @@ export default function InspectorPanel({
               onChange={(e) =>
                 updateVideoClip(selectedVideoClip.id, {
                   filters: { ...selectedVideoClip.filters, contrast: parseFloat(e.target.value) },
-                })
+                }, true)
               }
+              onPointerUp={() => captureSnapshot()}
             />
           </div>
 
@@ -124,8 +129,9 @@ export default function InspectorPanel({
               onChange={(e) =>
                 updateVideoClip(selectedVideoClip.id, {
                   filters: { ...selectedVideoClip.filters, blur: parseInt(e.target.value) },
-                })
+                }, true)
               }
+              onPointerUp={() => captureSnapshot()}
             />
           </div>
 
@@ -147,8 +153,9 @@ export default function InspectorPanel({
                 onChange={(e) =>
                   updateVideoClip(selectedVideoClip.id, {
                     transition: { ...selectedVideoClip.transition, duration: parseFloat(e.target.value) },
-                  })
+                  }, true)
                 }
+                onPointerUp={() => captureSnapshot()}
               />
             </div>
           )}
@@ -191,7 +198,8 @@ export default function InspectorPanel({
               step="0.05"
               value={selectedAudioClip.volume}
               className="slider-custom"
-              onChange={(e) => updateAudioClip(selectedAudioClip.id, { volume: parseFloat(e.target.value) })}
+              onChange={(e) => updateAudioClip(selectedAudioClip.id, { volume: parseFloat(e.target.value) }, true)}
+              onPointerUp={() => captureSnapshot()}
             />
           </div>
 
@@ -236,8 +244,9 @@ export default function InspectorPanel({
               onChange={(e) =>
                 updateTextOverlay(selectedTextOverlay.id, {
                   style: { ...selectedTextOverlay.style, fontSize: parseInt(e.target.value) },
-                })
+                }, true)
               }
+              onPointerUp={() => captureSnapshot()}
             />
           </div>
 
@@ -252,7 +261,8 @@ export default function InspectorPanel({
               max="95"
               value={selectedTextOverlay.y}
               className="slider-custom"
-              onChange={(e) => updateTextOverlay(selectedTextOverlay.id, { y: parseInt(e.target.value) })}
+              onChange={(e) => updateTextOverlay(selectedTextOverlay.id, { y: parseInt(e.target.value) }, true)}
+              onPointerUp={() => captureSnapshot()}
             />
           </div>
 
@@ -267,7 +277,8 @@ export default function InspectorPanel({
               max="95"
               value={selectedTextOverlay.x}
               className="slider-custom"
-              onChange={(e) => updateTextOverlay(selectedTextOverlay.id, { x: parseInt(e.target.value) })}
+              onChange={(e) => updateTextOverlay(selectedTextOverlay.id, { x: parseInt(e.target.value) }, true)}
+              onPointerUp={() => captureSnapshot()}
             />
           </div>
 

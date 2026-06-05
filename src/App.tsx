@@ -32,6 +32,7 @@ export default function App() {
     addTextOverlay,
     updateTextOverlay,
     deleteClip,
+    deleteClipRipple,
     togglePlay,
     seek,
     setZoom,
@@ -42,6 +43,9 @@ export default function App() {
     setAudioClips,
     setTextOverlays,
     setTimeline,
+    undo,
+    redo,
+    captureSnapshot,
   } = useVideoEditor(canvasRef);
 
   const fileProjectInputRef = useRef<HTMLInputElement | null>(null);
@@ -154,12 +158,25 @@ export default function App() {
           e.preventDefault();
           splitVideoClip(timeline.selectedId, timeline.currentTime);
         }
+      } else if (e.code === 'KeyZ' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        if (e.shiftKey) redo(); else undo();
+      } else if (e.code === 'KeyY' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        redo();
+      } else if (e.code === 'KeyK') {
+        if (timeline.isPlaying) togglePlay();
+      } else if (e.code === 'KeyJ') {
+        e.preventDefault();
+        seek(Math.max(0, timeline.currentTime - 1 / 30));
+      } else if (e.code === 'KeyL') {
+        if (!timeline.isPlaying) togglePlay();
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [togglePlay, deleteClip, splitVideoClip, timeline.selectedId, timeline.selectedType, timeline.currentTime]);
+  }, [togglePlay, deleteClip, splitVideoClip, timeline.selectedId, timeline.selectedType, timeline.currentTime, timeline.isPlaying, undo, redo, seek]);
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
@@ -350,6 +367,7 @@ export default function App() {
           deleteClip={deleteClip}
           splitVideoClip={splitVideoClip}
           timeline={timeline}
+          captureSnapshot={captureSnapshot}
         />
       </main>
 
@@ -368,6 +386,7 @@ export default function App() {
         splitVideoClip={splitVideoClip}
         deleteClip={deleteClip}
         onContextMenu={setContextMenu}
+        captureSnapshot={captureSnapshot}
       />
 
       <ExportModal isExporting={isExporting} exportProgress={exportProgress} />
@@ -377,6 +396,7 @@ export default function App() {
         timeline={timeline}
         splitVideoClip={splitVideoClip}
         deleteClip={deleteClip}
+        deleteClipRipple={deleteClipRipple}
         onClose={() => setContextMenu(null)}
       />
     </div>

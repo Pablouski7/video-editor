@@ -8,15 +8,16 @@ interface TimelinePanelProps {
   audioClips: AudioClip[];
   textOverlays: TextOverlay[];
   timeline: TimelineState;
-  updateVideoClip: (id: string, updates: Partial<VideoClip>) => void;
-  updateAudioClip: (id: string, updates: Partial<AudioClip>) => void;
-  updateTextOverlay: (id: string, updates: Partial<TextOverlay>) => void;
+  updateVideoClip: (id: string, updates: Partial<VideoClip>, skipHistory?: boolean) => void;
+  updateAudioClip: (id: string, updates: Partial<AudioClip>, skipHistory?: boolean) => void;
+  updateTextOverlay: (id: string, updates: Partial<TextOverlay>, skipHistory?: boolean) => void;
   seek: (time: number) => void;
   setZoom: (zoom: number) => void;
   selectElement: (id: string | null, type: 'video' | 'audio' | 'text' | null) => void;
   splitVideoClip: (clipId: string, time: number) => void;
   deleteClip: (id: string, type: 'video' | 'audio' | 'text') => void;
   onContextMenu: (menu: { x: number; y: number; id: string; type: 'video' | 'audio' | 'text' }) => void;
+  captureSnapshot: () => void;
 }
 
 interface AudioClipItemProps {
@@ -149,6 +150,7 @@ export default function TimelinePanel({
   selectElement,
   splitVideoClip,
   onContextMenu,
+  captureSnapshot,
 }: TimelinePanelProps) {
   const [dragState, setDragState] = useState<{
     id: string;
@@ -223,11 +225,11 @@ export default function TimelinePanel({
         setSnapLine(snappedTime);
 
         if (dragState.type === 'video') {
-          updateVideoClip(dragState.id, { startInTimeline: Math.max(0, newStart) });
+          updateVideoClip(dragState.id, { startInTimeline: Math.max(0, newStart) }, true);
         } else if (dragState.type === 'audio') {
-          updateAudioClip(dragState.id, { startInTimeline: Math.max(0, newStart) });
+          updateAudioClip(dragState.id, { startInTimeline: Math.max(0, newStart) }, true);
         } else if (dragState.type === 'text') {
-          updateTextOverlay(dragState.id, { startInTimeline: Math.max(0, newStart) });
+          updateTextOverlay(dragState.id, { startInTimeline: Math.max(0, newStart) }, true);
         }
       } else if (dragState.mode === 'trim-end') {
         newDuration = Math.max(0.2, dragState.initialDuration + deltaTime);
@@ -248,11 +250,11 @@ export default function TimelinePanel({
         setSnapLine(snappedTime);
 
         if (dragState.type === 'video') {
-          updateVideoClip(dragState.id, { duration: newDuration });
+          updateVideoClip(dragState.id, { duration: newDuration }, true);
         } else if (dragState.type === 'audio') {
-          updateAudioClip(dragState.id, { duration: newDuration });
+          updateAudioClip(dragState.id, { duration: newDuration }, true);
         } else if (dragState.type === 'text') {
-          updateTextOverlay(dragState.id, { duration: newDuration });
+          updateTextOverlay(dragState.id, { duration: newDuration }, true);
         }
       } else if (dragState.mode === 'trim-start') {
         const deltaTimeTrim = Math.min(dragState.initialDuration - 0.2, deltaTime);
@@ -282,23 +284,24 @@ export default function TimelinePanel({
             startInTimeline: newStart,
             duration: newDuration,
             startInMedia: newMediaStart,
-          });
+          }, true);
         } else if (dragState.type === 'audio') {
           updateAudioClip(dragState.id, {
             startInTimeline: newStart,
             duration: newDuration,
             startInMedia: newMediaStart,
-          });
+          }, true);
         } else if (dragState.type === 'text') {
           updateTextOverlay(dragState.id, {
             startInTimeline: newStart,
             duration: newDuration,
-          });
+          }, true);
         }
       }
     };
 
     const handleMouseUp = () => {
+      if (dragState) captureSnapshot();
       setDragState(null);
       setSnapLine(null);
     };
@@ -320,6 +323,7 @@ export default function TimelinePanel({
     updateVideoClip,
     updateAudioClip,
     updateTextOverlay,
+    captureSnapshot,
   ]);
 
   return (

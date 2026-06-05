@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { MediaAsset, VideoClip, AudioClip, TextOverlay, TimelineState, VideoFilters, DEFAULT_TRANSFORM } from '../types/editor';
+import { MediaAsset, VideoClip, AudioClip, TextOverlay, TimelineState, VideoFilters, DEFAULT_TRANSFORM, EditorSnapshot } from '../types/editor';
 import { audioProcessor } from '../utils/audioProcessor';
 import { renderEditorFrame } from '../utils/videoProcessor';
 import { generateWaveform } from '../utils/waveformGenerator';
@@ -34,6 +34,11 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
 
+  // Undo/Redo history
+  const historyRef = useRef<EditorSnapshot[]>([]);
+  const historyIndexRef = useRef<number>(-1);
+  const MAX_HISTORY = 50;
+
   // Refs for tracking playback loop
   const requestRef = useRef<number | null>(null);
   const previousTimeRef = useRef<number | null>(null);
@@ -54,6 +59,40 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
   useEffect(() => { videoClipsRef.current = videoClips; }, [videoClips]);
   useEffect(() => { audioClipsRef.current = audioClips; }, [audioClips]);
   useEffect(() => { textOverlaysRef.current = textOverlays; }, [textOverlays]);
+
+  const captureSnapshot = useCallback(() => {
+    const snap: EditorSnapshot = {
+      videoClips: videoClipsRef.current,
+      audioClips: audioClipsRef.current,
+      textOverlays: textOverlaysRef.current
+    };
+    // Truncate future history when a new action is taken
+    historyRef.current = historyRef.current.slice(0, historyIndexRef.current + 1);
+    historyRef.current.push(snap);
+    if (historyRef.current.length > MAX_HISTORY) {
+      historyRef.current.shift();
+    } else {
+      historyIndexRef.current++;
+    }
+  }, []);
+
+  const undo = useCallback(() => {
+    if (historyIndexRef.current <= 0) return;
+    historyIndexRef.current--;
+    const snap = historyRef.current[historyIndexRef.current];
+    setVideoClips(snap.videoClips);
+    setAudioClips(snap.audioClips);
+    setTextOverlays(snap.textOverlays);
+  }, []);
+
+  const redo = useCallback(() => {
+    if (historyIndexRef.current >= historyRef.current.length - 1) return;
+    historyIndexRef.current++;
+    const snap = historyRef.current[historyIndexRef.current];
+    setVideoClips(snap.videoClips);
+    setAudioClips(snap.audioClips);
+    setTextOverlays(snap.textOverlays);
+  }, []);
 
   // Keep ref updated to avoid stale closure in loops
   useEffect(() => {
@@ -330,6 +369,7 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
   }, []);
 
   const deleteAsset = useCallback((assetId: string) => {
+    captureSnapshot();
     setAssets(prev => {
       const asset = prev.find(a => a.id === assetId);
       if (asset) {
@@ -342,7 +382,7 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
     setVideoClips(prev => prev.filter(c => c.assetId !== assetId));
     setAudioClips(prev => prev.filter(c => c.assetId !== assetId));
     setTimeline(prev => prev.selectedId ? { ...prev, selectedId: null, selectedType: null } : prev);
-  }, []);
+  }, [captureSnapshot]);
 
   // Video Clip management
   const addVideoClip = useCallback((assetId: string) => {
@@ -368,18 +408,20 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
       transform: { ...DEFAULT_TRANSFORM }
     };
 
+    captureSnapshot();
     setVideoClips(prev => {
       // Re-sort clips by timeline start
       const updated = [...prev, newClip];
       return updated.sort((a, b) => a.startInTimeline - b.startInTimeline);
     });
-  }, []);
+  }, [captureSnapshot]);
 
-  const updateVideoClip = useCallback((clipId: string, updates: Partial<VideoClip>) => {
+  const updateVideoClip = useCallback((clipId: string, updates: Partial<VideoClip>, skipHistory = false) => {
+    if (!skipHistory) captureSnapshot();
     setVideoClips(prev =>
       prev.map(clip => (clip.id === clipId ? { ...clip, ...updates } : clip))
     );
-  }, []);
+  }, [captureSnapshot]);
 
   const splitVideoClip = useCallback((clipId: string, timelineTime: number) => {
     const clips = videoClipsRef.current;
@@ -390,6 +432,8 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
     if (timelineTime <= clip.startInTimeline || timelineTime >= clip.startInTimeline + clip.duration) {
       return; // Split point outside clip bounds
     }
+
+    captureSnapshot();
 
     const timeOffset = timelineTime - clip.startInTimeline;
     const mediaSplitPoint = clip.startInMedia + timeOffset * clip.speed;
@@ -414,7 +458,7 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
       const filtered = prev.filter(c => c.id !== clipId);
       return [...filtered, updatedFirstClip, secondClip].sort((a, b) => a.startInTimeline - b.startInTimeline);
     });
-  }, []);
+  }, [captureSnapshot]);
 
   // Audio Clip management
   const addAudioClip = useCallback((assetId: string) => {
@@ -433,19 +477,21 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
       volume: 1
     };
 
+    captureSnapshot();
     setAudioClips(prev => [...prev, newClip]);
-  }, []);
+  }, [captureSnapshot]);
 
-  const updateAudioClip = useCallback((clipId: string, updates: Partial<AudioClip>) => {
+  const updateAudioClip = useCallback((clipId: string, updates: Partial<AudioClip>, skipHistory = false) => {
+    if (!skipHistory) captureSnapshot();
     setAudioClips(prev =>
       prev.map(clip => (clip.id === clipId ? { ...clip, ...updates } : clip))
     );
-  }, []);
+  }, [captureSnapshot]);
 
   // Text Overlay management
   const addTextOverlay = useCallback(() => {
     const startInTimeline = timelineStateRef.current.currentTime;
-    
+
     const newOverlay: TextOverlay = {
       id: `text_${Math.random().toString(36).substring(2, 9)}`,
       text: 'EDITAR TEXTO',
@@ -461,17 +507,20 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
       }
     };
 
+    captureSnapshot();
     setTextOverlays(prev => [...prev, newOverlay]);
-  }, []);
+  }, [captureSnapshot]);
 
-  const updateTextOverlay = useCallback((id: string, updates: Partial<TextOverlay>) => {
+  const updateTextOverlay = useCallback((id: string, updates: Partial<TextOverlay>, skipHistory = false) => {
+    if (!skipHistory) captureSnapshot();
     setTextOverlays(prev =>
       prev.map(o => (o.id === id ? { ...o, ...updates } : o))
     );
-  }, []);
+  }, [captureSnapshot]);
 
   // Delete clip
   const deleteClip = useCallback((id: string, type: 'video' | 'audio' | 'text') => {
+    captureSnapshot();
     if (type === 'video') {
       setVideoClips(prev => prev.filter(c => c.id !== id));
     } else if (type === 'audio') {
@@ -486,7 +535,61 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
       }
       return prev;
     });
-  }, []);
+  }, [captureSnapshot]);
+
+  // Ripple delete: remove clip and shift subsequent clips on the same track left
+  const deleteClipRipple = useCallback((id: string, type: 'video' | 'audio' | 'text') => {
+    captureSnapshot();
+    let deletedStart = 0;
+    let deletedDuration = 0;
+    let deletedTrackIndex = 0;
+
+    if (type === 'video') {
+      const clip = videoClipsRef.current.find(c => c.id === id);
+      if (!clip) return;
+      deletedStart = clip.startInTimeline;
+      deletedDuration = clip.duration;
+      deletedTrackIndex = clip.trackIndex;
+      setVideoClips(prev => {
+        const filtered = prev.filter(c => c.id !== id);
+        return filtered.map(c =>
+          c.trackIndex === deletedTrackIndex && c.startInTimeline > deletedStart
+            ? { ...c, startInTimeline: Math.max(0, c.startInTimeline - deletedDuration) }
+            : c
+        );
+      });
+    } else if (type === 'audio') {
+      const clip = audioClipsRef.current.find(c => c.id === id);
+      if (!clip) return;
+      deletedStart = clip.startInTimeline;
+      deletedDuration = clip.duration;
+      setAudioClips(prev => {
+        const filtered = prev.filter(c => c.id !== id);
+        return filtered.map(c =>
+          c.startInTimeline > deletedStart
+            ? { ...c, startInTimeline: Math.max(0, c.startInTimeline - deletedDuration) }
+            : c
+        );
+      });
+    } else {
+      const overlay = textOverlaysRef.current.find(c => c.id === id);
+      if (!overlay) return;
+      deletedStart = overlay.startInTimeline;
+      deletedDuration = overlay.duration;
+      setTextOverlays(prev => {
+        const filtered = prev.filter(c => c.id !== id);
+        return filtered.map(c =>
+          c.startInTimeline > deletedStart
+            ? { ...c, startInTimeline: Math.max(0, c.startInTimeline - deletedDuration) }
+            : c
+        );
+      });
+    }
+
+    setTimeline(prev =>
+      prev.selectedId === id ? { ...prev, selectedId: null, selectedType: null } : prev
+    );
+  }, [captureSnapshot]);
 
   // Zoom management
   const setZoom = useCallback((zoom: number) => {
@@ -540,6 +643,7 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
     addTextOverlay,
     updateTextOverlay,
     deleteClip,
+    deleteClipRipple,
     togglePlay,
     seek,
     setZoom,
@@ -549,7 +653,10 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
     setVideoClips,
     setAudioClips,
     setTextOverlays,
-    setTimeline
+    setTimeline,
+    undo,
+    redo,
+    captureSnapshot
   };
 }
 export type UseVideoEditorReturn = ReturnType<typeof useVideoEditor>;
