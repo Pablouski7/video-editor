@@ -140,7 +140,7 @@ export default function MediaSidebar({
                         className="btn btn-secondary btn-icon"
                         style={{ width: '28px', height: '28px' }}
                         title={asset.element ? 'Añadir a Línea de Tiempo' : 'Sube el archivo para volver a conectar'}
-                        onClick={() => (asset.type === 'video' ? addVideoClip(asset.id) : addAudioClip(asset.id))}
+                        onClick={() => (asset.type === 'audio' ? addAudioClip(asset.id) : addVideoClip(asset.id))}
                         disabled={!asset.element}
                       >
                         <Plus size={14} />

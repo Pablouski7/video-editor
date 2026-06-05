@@ -15,7 +15,6 @@ interface TimelinePanelProps {
   setZoom: (zoom: number) => void;
   selectElement: (id: string | null, type: 'video' | 'audio' | 'text' | null) => void;
   splitVideoClip: (clipId: string, time: number) => void;
-  deleteClip: (id: string, type: 'video' | 'audio' | 'text') => void;
   onContextMenu: (menu: { x: number; y: number; id: string; type: 'video' | 'audio' | 'text' }) => void;
   captureSnapshot: () => void;
   onAddMarker?: (time: number) => void;
@@ -493,46 +492,48 @@ export default function TimelinePanel({
             />
           )}
 
-          {/* Track 1: Video */}
-          <div className="timeline-track">
-            <div className="track-label">Video</div>
-            <div className="track-content">
-              {videoClips.map((clip) => (
-                <VideoClipItem
-                  key={clip.id}
-                  clip={clip}
-                  asset={assets.find(a => a.id === clip.assetId)}
-                  timelineZoom={timeline.zoom}
-                  isSelected={timeline.selectedId === clip.id}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    selectElement(clip.id, 'video');
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onContextMenu({ x: e.clientX, y: e.clientY, id: clip.id, type: 'video' });
-                  }}
-                  onMouseDown={(e) => {
-                    e.stopPropagation();
-                    selectElement(clip.id, 'video');
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const isLeftHandle = e.clientX - rect.left < 8;
-                    const isRightHandle = rect.right - e.clientX < 8;
-                    setDragState({
-                      id: clip.id,
-                      type: 'video',
-                      initialMouseX: e.clientX,
-                      initialStart: clip.startInTimeline,
-                      mode: isLeftHandle ? 'trim-start' : isRightHandle ? 'trim-end' : 'move',
-                      initialDuration: clip.duration,
-                      initialMediaStart: clip.startInMedia,
-                    });
-                  }}
-                />
-              ))}
+          {/* Video Tracks — one row per trackIndex, plus one empty row for new overlays */}
+          {Array.from({ length: Math.max(1, Math.max(...videoClips.map(c => c.trackIndex + 1), 1)) + 1 }).map((_, trackIdx) => (
+            <div key={`video-track-${trackIdx}`} className="timeline-track">
+              <div className="track-label">{trackIdx === 0 ? 'Video' : `Overlay ${trackIdx}`}</div>
+              <div className="track-content">
+                {videoClips.filter(c => c.trackIndex === trackIdx).map((clip) => (
+                  <VideoClipItem
+                    key={clip.id}
+                    clip={clip}
+                    asset={assets.find(a => a.id === clip.assetId)}
+                    timelineZoom={timeline.zoom}
+                    isSelected={timeline.selectedId === clip.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      selectElement(clip.id, 'video');
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onContextMenu({ x: e.clientX, y: e.clientY, id: clip.id, type: 'video' });
+                    }}
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      selectElement(clip.id, 'video');
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const isLeftHandle = e.clientX - rect.left < 8;
+                      const isRightHandle = rect.right - e.clientX < 8;
+                      setDragState({
+                        id: clip.id,
+                        type: 'video',
+                        initialMouseX: e.clientX,
+                        initialStart: clip.startInTimeline,
+                        mode: isLeftHandle ? 'trim-start' : isRightHandle ? 'trim-end' : 'move',
+                        initialDuration: clip.duration,
+                        initialMediaStart: clip.startInMedia,
+                      });
+                    }}
+                  />
+                ))}
+              </div>
             </div>
-          </div>
+          ))}
 
           {/* Track 2: Audio */}
           <div className="timeline-track">

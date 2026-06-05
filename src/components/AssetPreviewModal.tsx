@@ -11,23 +11,23 @@ export default function AssetPreviewModal({ asset, onClose }: AssetPreviewModalP
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // Añadir el elemento media al DOM temporalmente para preview
     const el = asset.element;
     if (el && containerRef.current) {
-      el.controls = true;
-      if (el instanceof HTMLVideoElement) {
-        el.style.maxWidth = '100%';
-        el.style.maxHeight = '400px';
-        el.style.borderRadius = '8px';
+      el.style.maxWidth = '100%';
+      el.style.maxHeight = '400px';
+      el.style.borderRadius = '8px';
+      if (el instanceof HTMLVideoElement || el instanceof HTMLAudioElement) {
+        el.controls = true;
       }
       containerRef.current.appendChild(el);
     }
 
     return () => {
-      // Limpiar al cerrar — remover del DOM pero no destruir el elemento
       if (el && el.parentNode === containerRef.current) {
-        el.pause();
-        el.controls = false;
+        if (el instanceof HTMLVideoElement || el instanceof HTMLAudioElement) {
+          el.pause();
+          el.controls = false;
+        }
         containerRef.current?.removeChild(el);
       }
     };

@@ -431,7 +431,6 @@ export default function App() {
         setZoom={setZoom}
         selectElement={selectElement}
         splitVideoClip={splitVideoClip}
-        deleteClip={deleteClip}
         onContextMenu={setContextMenu}
         captureSnapshot={captureSnapshot}
       />
