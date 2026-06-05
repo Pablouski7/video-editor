@@ -16,6 +16,7 @@ interface TimelinePanelProps {
   splitVideoClip: (clipId: string, time: number) => void;
   deleteClip: (id: string, type: 'video' | 'audio' | 'text') => void;
   onContextMenu: (menu: { x: number; y: number; id: string; type: 'video' | 'audio' | 'text' }) => void;
+  onAddMarker?: (time: number) => void;
 }
 
 export default function TimelinePanel({
@@ -308,6 +309,34 @@ export default function TimelinePanel({
               style={{ left: `${idx * timeline.zoom + 80}px` }}
             >
               {idx}s
+            </div>
+          ))}
+          {/* Marcadores en el ruler */}
+          {(timeline.markers ?? []).map(marker => (
+            <div
+              key={marker.id}
+              onClick={() => seek(marker.time)}
+              title={marker.label ?? `Marcador en ${marker.time.toFixed(1)}s`}
+              style={{
+                position: 'absolute',
+                left: marker.time * timeline.zoom + 80,
+                top: 0,
+                bottom: 0,
+                zIndex: 15,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'flex-end',
+                paddingBottom: '2px',
+              }}
+            >
+              <div style={{
+                width: 0,
+                height: 0,
+                borderLeft: '5px solid transparent',
+                borderRight: '5px solid transparent',
+                borderTop: `8px solid ${marker.color ?? 'var(--color-accent)'}`,
+                filter: 'drop-shadow(0 0 4px var(--color-accent))'
+              }} />
             </div>
           ))}
         </div>

@@ -1,5 +1,5 @@
 import { ChangeEvent, DragEvent, useRef, useState } from 'react';
-import { Film, Music, Plus, Trash2 } from 'lucide-react';
+import { Film, Music, Play, Plus, Trash2 } from 'lucide-react';
 import { MediaAsset, VideoClip, TimelineState } from '../types/editor';
 
 interface MediaSidebarProps {
@@ -18,6 +18,7 @@ interface MediaSidebarProps {
   onDragLeave: () => void;
   onDrop: (e: DragEvent) => void;
   draggingAsset: boolean;
+  onPreviewAsset: (asset: MediaAsset) => void;
 }
 
 export default function MediaSidebar({
@@ -34,6 +35,7 @@ export default function MediaSidebar({
   onDragLeave,
   onDrop,
   draggingAsset,
+  onPreviewAsset,
 }: MediaSidebarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [expandedEffect, setExpandedEffect] = useState<string | null>(null);
@@ -125,6 +127,15 @@ export default function MediaSidebar({
                       </div>
                     </div>
                     <div className="asset-actions">
+                      <button
+                        className="btn btn-icon"
+                        style={{ width: '24px', height: '24px' }}
+                        title="Vista previa"
+                        onClick={() => onPreviewAsset(asset)}
+                        disabled={!asset.element}
+                      >
+                        <Play size={12} />
+                      </button>
                       <button
                         className="btn btn-secondary btn-icon"
                         style={{ width: '28px', height: '28px' }}

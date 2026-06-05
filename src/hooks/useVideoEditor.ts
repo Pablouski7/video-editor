@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { MediaAsset, VideoClip, AudioClip, TextOverlay, TimelineState, VideoFilters, DEFAULT_TRANSFORM } from '../types/editor';
+import { MediaAsset, VideoClip, AudioClip, TextOverlay, TimelineState, TimelineMarker, VideoFilters, DEFAULT_TRANSFORM } from '../types/editor';
 import { audioProcessor } from '../utils/audioProcessor';
 import { renderEditorFrame } from '../utils/videoProcessor';
 
@@ -478,6 +478,27 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
     });
   }, []);
 
+  // Marker management
+  const addMarker = useCallback((time: number, label?: string) => {
+    const newMarker: TimelineMarker = {
+      id: `marker_${Math.random().toString(36).substring(2, 9)}`,
+      time: Math.max(0, time),
+      label,
+      color: 'var(--color-accent)'
+    };
+    setTimeline(prev => ({
+      ...prev,
+      markers: [...prev.markers, newMarker].sort((a, b) => a.time - b.time)
+    }));
+  }, []);
+
+  const removeMarker = useCallback((markerId: string) => {
+    setTimeline(prev => ({
+      ...prev,
+      markers: prev.markers.filter(m => m.id !== markerId)
+    }));
+  }, []);
+
   // Zoom management
   const setZoom = useCallback((zoom: number) => {
     setTimeline(prev => ({ ...prev, zoom: Math.max(15, Math.min(zoom, 300)) }));
@@ -535,6 +556,8 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
     setZoom,
     selectElement,
     clearTimeline,
+    addMarker,
+    removeMarker,
     setAssets,
     setVideoClips,
     setAudioClips,

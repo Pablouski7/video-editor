@@ -5,9 +5,12 @@ import { useVideoEditor } from './hooks/useVideoEditor';
 import { exportVideoProject } from './utils/videoExporter';
 import ContextMenu from './components/ContextMenu';
 import ExportModal from './components/ExportModal';
+import ExportSettingsModal, { ExportSettings } from './components/ExportSettingsModal';
+import AssetPreviewModal from './components/AssetPreviewModal';
 import InspectorPanel from './components/InspectorPanel';
 import MediaSidebar from './components/MediaSidebar';
 import TimelinePanel from './components/TimelinePanel';
+import { MediaAsset } from './types/editor';
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -37,6 +40,7 @@ export default function App() {
     setZoom,
     selectElement,
     clearTimeline,
+    addMarker,
     setAssets,
     setVideoClips,
     setAudioClips,
@@ -53,6 +57,10 @@ export default function App() {
     id: string;
     type: 'video' | 'audio' | 'text';
   } | null>(null);
+  const [showExportSettings, setShowExportSettings] = useState(false);
+  const [exportAbortController, setExportAbortController] = useState<AbortController | null>(null);
+  const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16' | '1:1'>('16:9');
+  const [previewAsset, setPreviewAsset] = useState<MediaAsset | null>(null);
 
   const saveProject = () => {
     const projectData = {
@@ -154,12 +162,15 @@ export default function App() {
           e.preventDefault();
           splitVideoClip(timeline.selectedId, timeline.currentTime);
         }
+      } else if (e.code === 'KeyM') {
+        e.preventDefault();
+        addMarker(timeline.currentTime);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [togglePlay, deleteClip, splitVideoClip, timeline.selectedId, timeline.selectedType, timeline.currentTime]);
+  }, [togglePlay, deleteClip, splitVideoClip, addMarker, timeline.selectedId, timeline.selectedType, timeline.currentTime]);
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
@@ -188,8 +199,18 @@ export default function App() {
     }
   };
 
-  const handleExport = async () => {
-    if (!canvasRef.current || videoClips.length === 0) return;
+  const handleExport = () => {
+    if (videoClips.length === 0) return;
+    setShowExportSettings(true);
+  };
+
+  const handleExportConfirm = async (settings: ExportSettings) => {
+    if (!canvasRef.current) return;
+    setShowExportSettings(false);
+
+    const controller = new AbortController();
+    setExportAbortController(controller);
+
     try {
       setIsExporting(true);
       setExportProgress(0);
@@ -200,7 +221,10 @@ export default function App() {
         clips: videoClips,
         assets,
         textOverlays,
-        fps: 30,
+        fps: settings.fps,
+        width: settings.width,
+        height: settings.height,
+        signal: controller.signal,
         onProgress: (prog) => setExportProgress(prog),
       });
 
@@ -213,10 +237,15 @@ export default function App() {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     } catch (e) {
-      console.error(e);
-      alert('Error al exportar el video: ' + (e instanceof Error ? e.message : String(e)));
+      if (e instanceof DOMException && e.name === 'AbortError') {
+        // Export cancelado — no mostrar error
+      } else {
+        console.error(e);
+        alert('Error al exportar: ' + (e instanceof Error ? e.message : String(e)));
+      }
     } finally {
       setIsExporting(false);
+      setExportAbortController(null);
     }
   };
 
@@ -297,11 +326,29 @@ export default function App() {
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           draggingAsset={draggingAsset}
+          onPreviewAsset={setPreviewAsset}
         />
 
         {/* Video Monitor Preview */}
         <section className="preview-panel">
-          <div className="preview-canvas-container">
+          <div style={{ display: 'flex', gap: '6px', justifyContent: 'center', marginBottom: '8px' }}>
+            {(['16:9', '9:16', '1:1'] as const).map(ratio => (
+              <button
+                key={ratio}
+                className={`btn btn-secondary ${aspectRatio === ratio ? 'active' : ''}`}
+                style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                onClick={() => setAspectRatio(ratio)}
+              >
+                {ratio}
+              </button>
+            ))}
+          </div>
+          <div
+            className="preview-canvas-container"
+            style={{
+              aspectRatio: aspectRatio === '16:9' ? '16/9' : aspectRatio === '9:16' ? '9/16' : '1/1'
+            }}
+          >
             <canvas ref={canvasRef} width={1280} height={720} className="preview-canvas" />
           </div>
           <div className="preview-controls">
@@ -369,7 +416,30 @@ export default function App() {
         onContextMenu={setContextMenu}
       />
 
-      <ExportModal isExporting={isExporting} exportProgress={exportProgress} />
+      <ExportModal isExporting={isExporting} exportProgress={exportProgress}>
+        {isExporting && exportAbortController && (
+          <button
+            className="btn btn-danger"
+            onClick={() => exportAbortController.abort()}
+          >
+            Cancelar exportación
+          </button>
+        )}
+      </ExportModal>
+
+      {showExportSettings && (
+        <ExportSettingsModal
+          onConfirm={handleExportConfirm}
+          onCancel={() => setShowExportSettings(false)}
+        />
+      )}
+
+      {previewAsset && (
+        <AssetPreviewModal
+          asset={previewAsset}
+          onClose={() => setPreviewAsset(null)}
+        />
+      )}
 
       <ContextMenu
         contextMenu={contextMenu}

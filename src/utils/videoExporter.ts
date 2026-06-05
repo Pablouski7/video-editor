@@ -25,6 +25,9 @@ export interface ExportOptions {
   assets: MediaAsset[];
   textOverlays: TextOverlay[];
   fps?: number;
+  width?: number;    // resolución de exportación (default: canvas.width)
+  height?: number;   // resolución de exportación (default: canvas.height)
+  signal?: AbortSignal; // para cancelar la exportación
   onProgress: (progress: number) => void;
 }
 
@@ -35,15 +38,23 @@ export function exportVideoProject({
   assets,
   textOverlays,
   fps = 30,
+  width,
+  height,
+  signal,
   onProgress
 }: ExportOptions): Promise<Blob> {
   return new Promise((resolve, reject) => {
     // 1. Prepare audio processor for export
     audioProcessor.init();
     const exportAudioDest = audioProcessor.getExportDestination();
-    
+
+    // Canvas de exportación separado para no afectar el preview
+    const exportCanvas = document.createElement('canvas');
+    exportCanvas.width = width ?? canvas.width;
+    exportCanvas.height = height ?? canvas.height;
+
     // 2. Capture canvas stream
-    const canvasStream = canvas.captureStream(fps);
+    const canvasStream = exportCanvas.captureStream(fps);
     const tracks = [...canvasStream.getVideoTracks()];
 
     // 3. Combine with audio if available
@@ -137,6 +148,14 @@ export function exportVideoProject({
     const startTime = performance.now();
 
     const exportFrame = () => {
+      // Verificar cancelación
+      if (signal?.aborted) {
+        assets.forEach(a => a.element?.pause());
+        mediaRecorder.stop();
+        reject(new DOMException('Export cancelled by user', 'AbortError'));
+        return;
+      }
+
       const elapsedWallClock = (performance.now() - startTime) / 1000;
       
       // We run in real-time speed to let MediaRecorder capture frames properly with audio
@@ -145,8 +164,8 @@ export function exportVideoProject({
       // Update media playhead positions
       playActiveMedia(exportTime);
 
-      // Render the frame onto canvas
-      renderEditorFrame(canvas, exportTime, clips, assets, textOverlays);
+      // Render the frame onto export canvas
+      renderEditorFrame(exportCanvas, exportTime, clips, assets, textOverlays);
 
       // Update progress callback
       const progress = Math.min(Math.round((exportTime / duration) * 100), 99);
