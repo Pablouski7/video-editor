@@ -78,7 +78,7 @@ export default function MediaSidebar({
                 ref={fileInputRef}
                 style={{ display: 'none' }}
                 multiple
-                accept="video/*,audio/*"
+                accept="video/*,audio/*,image/*"
                 onChange={onFileChange}
               />
             </div>
@@ -342,6 +342,36 @@ export default function MediaSidebar({
               }
             >
               Desplazamiento Izquierda
+            </div>
+            <div
+              className="transition-card"
+              onClick={() => {
+                if (selectedVideoClip) {
+                  updateVideoClip(selectedVideoClip.id, { transition: { type: 'zoom-in', duration: 0.8 } });
+                }
+              }}
+            >
+              Zoom In
+            </div>
+            <div
+              className="transition-card"
+              onClick={() => {
+                if (selectedVideoClip) {
+                  updateVideoClip(selectedVideoClip.id, { transition: { type: 'wipe-right', duration: 1.0 } });
+                }
+              }}
+            >
+              Wipe Derecha
+            </div>
+            <div
+              className="transition-card"
+              onClick={() => {
+                if (selectedVideoClip) {
+                  updateVideoClip(selectedVideoClip.id, { transition: { type: 'push-up', duration: 0.8 } });
+                }
+              }}
+            >
+              Push Arriba
             </div>
           </div>
         )}

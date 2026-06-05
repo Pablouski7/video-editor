@@ -99,6 +99,8 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
       const el = asset.element;
       if (!el) return;
 
+      if (asset.type === 'image') return; // images have no play/pause
+
       if (asset.type === 'video') {
         const activeClip = currentVideoClips.find(
           clip => clip.assetId === asset.id && time >= clip.startInTimeline && time < clip.startInTimeline + clip.duration
@@ -253,13 +255,39 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
   // Asset management
   const addAsset = useCallback((file: File): Promise<MediaAsset> => {
     return new Promise((resolve) => {
-      const type = file.type.startsWith('audio/') ? 'audio' : 'video';
+      const isImage = file.type.startsWith('image/');
+      const type = isImage ? 'image' : (file.type.startsWith('audio/') ? 'audio' : 'video');
       const url = URL.createObjectURL(file);
-      
+
       // Check if there is an asset with the same name that lacks an element (loaded from project JSON)
       const existingAsset = assetsRef.current.find(a => a.name === file.name && !a.element);
       const id = existingAsset ? existingAsset.id : Math.random().toString(36).substring(2, 9);
-      
+
+      if (isImage) {
+        const img = document.createElement('img');
+        img.src = url;
+        img.onload = () => {
+          const newAsset: MediaAsset = {
+            id,
+            name: file.name,
+            type: 'image',
+            url,
+            file,
+            duration: 5, // default duration of 5 seconds for images
+            width: img.naturalWidth,
+            height: img.naturalHeight,
+            element: img as unknown as HTMLImageElement & HTMLVideoElement // cast needed for union type
+          };
+          setAssets(prev => {
+            const exists = prev.some(a => a.id === id);
+            if (exists) return prev.map(a => a.id === id ? newAsset : a);
+            return [...prev, newAsset];
+          });
+          resolve(newAsset);
+        };
+        return; // don't continue with video/audio flow
+      }
+
       if (type === 'video') {
         const video = document.createElement('video');
         video.src = url;
@@ -337,7 +365,7 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
   // Video Clip management
   const addVideoClip = useCallback((assetId: string) => {
     const asset = assetsRef.current.find(a => a.id === assetId);
-    if (!asset || asset.type !== 'video') return;
+    if (!asset || (asset.type !== 'video' && asset.type !== 'image')) return;
 
     // Place clip at current playhead or sequential start
     const startInTimeline = timelineStateRef.current.currentTime;
@@ -347,14 +375,14 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
       assetId,
       name: asset.name,
       startInTimeline,
-      duration: asset.duration,
+      duration: asset.type === 'image' ? 5 : asset.duration, // images default to 5s
       startInMedia: 0,
       speed: 1,
       volume: 1,
       filters: { ...DEFAULT_FILTERS },
       transition: { type: 'none', duration: 0 },
       trackIndex: 0,
-      clipType: 'video',
+      clipType: asset.type === 'image' ? 'image' : 'video',
       transform: { ...DEFAULT_TRANSFORM }
     };
 
@@ -365,7 +393,7 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
     });
   }, []);
 
-  const updateVideoClip = useCallback((clipId: string, updates: Partial<VideoClip>) => {
+  const updateVideoClip = useCallback((clipId: string, updates: Partial<VideoClip>, _throttle?: boolean) => {
     setVideoClips(prev =>
       prev.map(clip => (clip.id === clipId ? { ...clip, ...updates } : clip))
     );
