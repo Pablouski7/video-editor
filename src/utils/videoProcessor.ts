@@ -1,4 +1,4 @@
-import { VideoClip, MediaAsset, TextOverlay, VideoFilters } from '../types/editor';
+import { VideoClip, MediaAsset, TextOverlay, VideoFilters, ClipTransform, DEFAULT_TRANSFORM } from '../types/editor';
 
 // Utility to apply filters to a Canvas 2D context
 export function applyFiltersToContext(ctx: CanvasRenderingContext2D, filters: VideoFilters) {
@@ -15,21 +15,107 @@ export function applyFiltersToContext(ctx: CanvasRenderingContext2D, filters: Vi
   ctx.filter = filterParts.length > 0 ? filterParts.join(' ') : 'none';
 }
 
-// Draw a single frame of a video asset onto the canvas with scaling
+// Draw a single frame of a video/image asset onto the canvas with crop + pan + scale
 export function drawVideoFrame(
   ctx: CanvasRenderingContext2D,
-  videoEl: HTMLVideoElement,
+  videoEl: HTMLVideoElement | HTMLImageElement,
   width: number,
   height: number,
-  filters: VideoFilters
+  filters: VideoFilters,
+  transform: ClipTransform = DEFAULT_TRANSFORM
 ) {
   ctx.save();
   applyFiltersToContext(ctx, filters);
-  
-  // Draw video fitting the canvas size
-  ctx.drawImage(videoEl, 0, 0, width, height);
-  
+
+  // Determine source dimensions
+  const sourceW = (videoEl instanceof HTMLVideoElement) ? videoEl.videoWidth : (videoEl as HTMLImageElement).naturalWidth;
+  const sourceH = (videoEl instanceof HTMLVideoElement) ? videoEl.videoHeight : (videoEl as HTMLImageElement).naturalHeight;
+
+  // Source rectangle (crop)
+  const sx = transform.cropX * sourceW;
+  const sy = transform.cropY * sourceH;
+  const sw = transform.cropW * sourceW;
+  const sh = transform.cropH * sourceH;
+
+  // Destination (pan + scale)
+  const dw = width * transform.scale;
+  const dh = height * transform.scale;
+  const dx = (width - dw) / 2 + transform.panX * width;
+  const dy = (height - dh) / 2 + transform.panY * height;
+
+  ctx.drawImage(videoEl, sx, sy, sw, sh, dx, dy, dw, dh);
+
   ctx.restore();
+}
+
+// Render a transition between two clips
+function renderTransition(
+  ctx: CanvasRenderingContext2D,
+  videoEl: HTMLVideoElement,
+  prevVideoEl: HTMLVideoElement,
+  activeClip: VideoClip,
+  prevClip: VideoClip,
+  progress: number,
+  width: number,
+  height: number
+) {
+  const transType = activeClip.transition.type;
+
+  if (transType === 'fade-black') {
+    if (progress < 0.5) {
+      const alpha = 1 - progress * 2;
+      ctx.save(); ctx.globalAlpha = alpha;
+      drawVideoFrame(ctx, prevVideoEl, width, height, prevClip.filters, prevClip.transform);
+      ctx.restore();
+    } else {
+      const alpha = (progress - 0.5) * 2;
+      ctx.save(); ctx.globalAlpha = alpha;
+      drawVideoFrame(ctx, videoEl, width, height, activeClip.filters, activeClip.transform);
+      ctx.restore();
+    }
+  } else if (transType === 'crossfade') {
+    drawVideoFrame(ctx, prevVideoEl, width, height, prevClip.filters, prevClip.transform);
+    ctx.save(); ctx.globalAlpha = progress;
+    drawVideoFrame(ctx, videoEl, width, height, activeClip.filters, activeClip.transform);
+    ctx.restore();
+  } else if (transType === 'slide-left') {
+    ctx.save(); ctx.translate(-progress * width, 0);
+    drawVideoFrame(ctx, prevVideoEl, width, height, prevClip.filters, prevClip.transform);
+    ctx.restore();
+    ctx.save(); ctx.translate((1 - progress) * width, 0);
+    drawVideoFrame(ctx, videoEl, width, height, activeClip.filters, activeClip.transform);
+    ctx.restore();
+  } else if (transType === 'zoom-in') {
+    // The previous clip shrinks, new clip appears underneath
+    drawVideoFrame(ctx, videoEl, width, height, activeClip.filters, activeClip.transform);
+    const scale = 1 + (1 - progress) * 0.5;
+    ctx.save();
+    ctx.translate(width / 2, height / 2);
+    ctx.scale(scale, scale);
+    ctx.translate(-width / 2, -height / 2);
+    ctx.globalAlpha = 1 - progress;
+    drawVideoFrame(ctx, prevVideoEl, width, height, prevClip.filters, prevClip.transform);
+    ctx.restore();
+  } else if (transType === 'wipe-right') {
+    // Previous clip visible, new clip revealed from left to right
+    drawVideoFrame(ctx, prevVideoEl, width, height, prevClip.filters, prevClip.transform);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, width * progress, height);
+    ctx.clip();
+    drawVideoFrame(ctx, videoEl, width, height, activeClip.filters, activeClip.transform);
+    ctx.restore();
+  } else if (transType === 'push-up') {
+    // Vertical slide: previous clip exits upward, new clip enters from below
+    ctx.save(); ctx.translate(0, -progress * height);
+    drawVideoFrame(ctx, prevVideoEl, width, height, prevClip.filters, prevClip.transform);
+    ctx.restore();
+    ctx.save(); ctx.translate(0, (1 - progress) * height);
+    drawVideoFrame(ctx, videoEl, width, height, activeClip.filters, activeClip.transform);
+    ctx.restore();
+  } else {
+    drawVideoFrame(ctx, videoEl, width, height, activeClip.filters, activeClip.transform);
+  }
 }
 
 // Main rendering function for the video editor canvas.
@@ -44,125 +130,119 @@ export function renderEditorFrame(
 ) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-
   const { width, height } = canvas;
 
-  // Find active video clips at the current playhead
-  // Sort clips by start time so we process them chronologically
-  const sortedClips = [...clips].sort((a, b) => a.startInTimeline - b.startInTimeline);
-  
-  // Find which clip is currently active
-  let activeClip: VideoClip | null = null;
-  let activeClipIndex = -1;
+  // Clear canvas
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, width, height);
 
-  for (let i = 0; i < sortedClips.length; i++) {
-    const clip = sortedClips[i];
+  // Sort clips by startInTimeline for chronological processing
+  const sortedClips = [...clips].sort((a, b) => a.startInTimeline - b.startInTimeline);
+
+  // Group active clips by trackIndex (one active clip per track at a time)
+  const activeByTrack = new Map<number, VideoClip>();
+  for (const clip of sortedClips) {
     const clipEnd = clip.startInTimeline + clip.duration;
     if (currentTime >= clip.startInTimeline && currentTime <= clipEnd) {
-      activeClip = clip;
-      activeClipIndex = i;
-      break;
+      if (!activeByTrack.has(clip.trackIndex)) {
+        activeByTrack.set(clip.trackIndex, clip);
+      }
     }
   }
 
-  if (activeClip) {
-    const asset = assets.find(a => a.id === activeClip!.assetId);
-    const videoEl = asset?.element as HTMLVideoElement | undefined;
+  if (activeByTrack.size > 0) {
+    // Render tracks in trackIndex order (lowest first = bottom layer)
+    const trackIndices = Array.from(activeByTrack.keys()).sort((a, b) => a - b);
 
-    if (videoEl && videoEl.readyState >= 2) {
-      // We have a drawable frame — safe to clear and redraw
-      ctx.fillStyle = '#000000';
-      ctx.fillRect(0, 0, width, height);
+    for (const trackIdx of trackIndices) {
+      const activeClip = activeByTrack.get(trackIdx)!;
+      const asset = assets.find(a => a.id === activeClip.assetId);
 
-      const timeInClip = currentTime - activeClip.startInTimeline;
-
-      // Check if there is a transition active at the start of this clip
-      const transitionDuration = activeClip.transition.duration;
-      const isInTransition = transitionDuration > 0 && timeInClip <= transitionDuration;
-      
-      // Get the previous clip to transition from
-      const prevClip = activeClipIndex > 0 ? sortedClips[activeClipIndex - 1] : null;
-      const prevAsset = prevClip ? assets.find(a => a.id === prevClip.assetId) : null;
-      const prevVideoEl = prevAsset?.element as HTMLVideoElement | undefined;
-
-      if (isInTransition && prevClip && prevVideoEl && prevVideoEl.readyState >= 2) {
-        const progress = timeInClip / transitionDuration; // 0 to 1
-        const transType = activeClip.transition.type;
-
-        if (transType === 'fade-black') {
-          // Fade to black then fade in to current clip
-          if (progress < 0.5) {
-            // Fade out previous
-            const alpha = 1 - (progress * 2);
-            ctx.save();
-            ctx.globalAlpha = alpha;
-            drawVideoFrame(ctx, prevVideoEl, width, height, prevClip.filters);
-            ctx.restore();
+      if (activeClip.clipType === 'image') {
+        // Render static image
+        const imageEl = asset?.element as HTMLImageElement | undefined;
+        if (imageEl && imageEl.complete && imageEl.naturalWidth > 0) {
+          ctx.save();
+          applyFiltersToContext(ctx, activeClip.filters);
+          if (activeClip.pip && trackIdx > 0) {
+            // PiP mode: configurable position and scale
+            const pipW = width * activeClip.pip.scale;
+            const pipH = height * activeClip.pip.scale;
+            const pipX = (activeClip.pip.x / 100) * width;
+            const pipY = (activeClip.pip.y / 100) * height;
+            ctx.drawImage(imageEl, pipX, pipY, pipW, pipH);
           } else {
-            // Fade in current
-            const alpha = (progress - 0.5) * 2;
-            ctx.save();
-            ctx.globalAlpha = alpha;
-            drawVideoFrame(ctx, videoEl, width, height, activeClip.filters);
-            ctx.restore();
+            drawVideoFrame(ctx, imageEl, width, height, activeClip.filters, activeClip.transform);
           }
-        } else if (transType === 'crossfade') {
-          // Blended overlay
-          ctx.save();
-          drawVideoFrame(ctx, prevVideoEl, width, height, prevClip.filters);
           ctx.restore();
-
-          ctx.save();
-          ctx.globalAlpha = progress;
-          drawVideoFrame(ctx, videoEl, width, height, activeClip.filters);
-          ctx.restore();
-        } else if (transType === 'slide-left') {
-          // Slide left transition
-          ctx.save();
-          ctx.translate(-progress * width, 0);
-          drawVideoFrame(ctx, prevVideoEl, width, height, prevClip.filters);
-          ctx.restore();
-
-          ctx.save();
-          ctx.translate((1 - progress) * width, 0);
-          drawVideoFrame(ctx, videoEl, width, height, activeClip.filters);
-          ctx.restore();
-        } else {
-          // Default fallback (no transition, just draw active)
-          drawVideoFrame(ctx, videoEl, width, height, activeClip.filters);
         }
       } else {
-        // No transition, standard frame draw
-        drawVideoFrame(ctx, videoEl, width, height, activeClip.filters);
+        // Render video
+        const videoEl = asset?.element as HTMLVideoElement | undefined;
+        if (!videoEl || videoEl.readyState < 2) {
+          if (trackIdx === 0) return; // If main track is not ready, avoid flicker
+          continue;
+        }
+
+        ctx.save();
+
+        if (activeClip.pip && trackIdx > 0) {
+          // PiP mode: configurable position and scale
+          const pipScale = activeClip.pip.scale ?? 0.3;
+          const pipW = width * pipScale;
+          const pipH = height * pipScale;
+          const pipX = (activeClip.pip.x / 100) * width;
+          const pipY = (activeClip.pip.y / 100) * height;
+          applyFiltersToContext(ctx, activeClip.filters);
+          ctx.drawImage(videoEl, pipX, pipY, pipW, pipH);
+        } else if (trackIdx === 0) {
+          // Main track: check for transitions
+          const timeInClip = currentTime - activeClip.startInTimeline;
+          const transitionDuration = activeClip.transition.duration;
+          const isInTransition = transitionDuration > 0 && timeInClip <= transitionDuration;
+
+          // Find the previous clip on the same track for transition
+          const clipsOnTrack = sortedClips.filter(c => c.trackIndex === 0);
+          const activeIndex = clipsOnTrack.findIndex(c => c.id === activeClip.id);
+          const prevClip = activeIndex > 0 ? clipsOnTrack[activeIndex - 1] : null;
+          const prevAsset = prevClip ? assets.find(a => a.id === prevClip.assetId) : null;
+          const prevVideoEl = prevAsset?.element as HTMLVideoElement | undefined;
+
+          if (isInTransition && prevClip && prevVideoEl && prevVideoEl.readyState >= 2) {
+            const progress = timeInClip / transitionDuration;
+            renderTransition(ctx, videoEl, prevVideoEl, activeClip, prevClip, progress, width, height);
+          } else {
+            drawVideoFrame(ctx, videoEl, width, height, activeClip.filters, activeClip.transform);
+          }
+        } else {
+          // Overlay track without PiP configured: render full size with alpha
+          ctx.globalAlpha = 0.85;
+          drawVideoFrame(ctx, videoEl, width, height, activeClip.filters, activeClip.transform);
+          ctx.globalAlpha = 1;
+        }
+
+        ctx.restore();
       }
-    } else {
-      // Video is NOT ready (seeking / buffering) — preserve last canvas content
-      // Do NOT clear to black here. This prevents the flicker.
-      return;
     }
-  } else {
-    // No active clip at this time — show black background
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, width, height);
   }
 
-  // Draw Text Overlays
+  // Text overlays always on top
   textOverlays.forEach(overlay => {
     const overlayEnd = overlay.startInTimeline + overlay.duration;
     if (currentTime >= overlay.startInTimeline && currentTime <= overlayEnd) {
       ctx.save();
-      
+
       const posX = (overlay.x / 100) * width;
       const posY = (overlay.y / 100) * height;
-      
+
       // Responsive font size relative to canvas height (standard height ~720px)
-      const scaleFactor = height / 540; 
+      const scaleFactor = height / 540;
       const scaledFontSize = Math.round(overlay.style.fontSize * scaleFactor);
 
       ctx.font = `bold ${scaledFontSize}px var(--font-sans)`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      
+
       // Draw text stroke if configured
       if (overlay.style.strokeWidth > 0) {
         ctx.strokeStyle = overlay.style.strokeColor;
@@ -173,7 +253,7 @@ export function renderEditorFrame(
       // Draw text fill
       ctx.fillStyle = overlay.style.color;
       ctx.fillText(overlay.text, posX, posY);
-      
+
       ctx.restore();
     }
   });

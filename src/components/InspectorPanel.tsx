@@ -160,6 +160,71 @@ export default function InspectorPanel({
             </div>
           )}
 
+          {/* Sección de Transformación */}
+          <div>
+            <h4 className="section-title" style={{ marginTop: '20px' }}>Transformación</h4>
+            <div className="property-group">
+              <div className="property-label">
+                <span>Escala</span>
+                <span>{selectedVideoClip.transform.scale.toFixed(2)}x</span>
+              </div>
+              <input
+                type="range" min="0.1" max="3" step="0.05"
+                className="slider-custom"
+                value={selectedVideoClip.transform.scale}
+                onChange={e => updateVideoClip(selectedVideoClip.id, {
+                  transform: { ...selectedVideoClip.transform, scale: Number(e.target.value) }
+                }, true)}
+                onPointerUp={() => captureSnapshot?.()}
+              />
+            </div>
+            <div className="property-group">
+              <div className="property-label">
+                <span>Pan X</span>
+                <span>{selectedVideoClip.transform.panX.toFixed(2)}</span>
+              </div>
+              <input
+                type="range" min="-1" max="1" step="0.02"
+                className="slider-custom"
+                value={selectedVideoClip.transform.panX}
+                onChange={e => updateVideoClip(selectedVideoClip.id, {
+                  transform: { ...selectedVideoClip.transform, panX: Number(e.target.value) }
+                }, true)}
+                onPointerUp={() => captureSnapshot?.()}
+              />
+            </div>
+            <div className="property-group">
+              <div className="property-label">
+                <span>Pan Y</span>
+                <span>{selectedVideoClip.transform.panY.toFixed(2)}</span>
+              </div>
+              <input
+                type="range" min="-1" max="1" step="0.02"
+                className="slider-custom"
+                value={selectedVideoClip.transform.panY}
+                onChange={e => updateVideoClip(selectedVideoClip.id, {
+                  transform: { ...selectedVideoClip.transform, panY: Number(e.target.value) }
+                }, true)}
+                onPointerUp={() => captureSnapshot?.()}
+              />
+            </div>
+            <div className="property-group">
+              <div className="property-label">
+                <span>Crop X</span>
+                <span>{(selectedVideoClip.transform.cropX * 100).toFixed(0)}%</span>
+              </div>
+              <input
+                type="range" min="0" max="0.9" step="0.01"
+                className="slider-custom"
+                value={selectedVideoClip.transform.cropX}
+                onChange={e => updateVideoClip(selectedVideoClip.id, {
+                  transform: { ...selectedVideoClip.transform, cropX: Number(e.target.value) }
+                }, true)}
+                onPointerUp={() => captureSnapshot?.()}
+              />
+            </div>
+          </div>
+
           <div style={{ marginTop: '20px', display: 'flex', gap: '8px' }}>
             <button
               className="btn btn-secondary"
