@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { MediaAsset, VideoClip, AudioClip, TextOverlay, TimelineState, VideoFilters } from '../types/editor';
+import { MediaAsset, VideoClip, AudioClip, TextOverlay, TimelineState, VideoFilters, DEFAULT_TRANSFORM } from '../types/editor';
 import { audioProcessor } from '../utils/audioProcessor';
 import { renderEditorFrame } from '../utils/videoProcessor';
 
@@ -25,7 +25,8 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
     isPlaying: false,
     zoom: 60, // pixels per second
     selectedId: null,
-    selectedType: null
+    selectedType: null,
+    markers: []
   });
 
   const [isExporting, setIsExporting] = useState(false);
@@ -346,15 +347,15 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
       assetId,
       name: asset.name,
       startInTimeline,
-      duration: asset.duration, // Use full asset duration
+      duration: asset.duration,
       startInMedia: 0,
       speed: 1,
       volume: 1,
       filters: { ...DEFAULT_FILTERS },
-      transition: {
-        type: 'none',
-        duration: 0
-      }
+      transition: { type: 'none', duration: 0 },
+      trackIndex: 0,
+      clipType: 'video',
+      transform: { ...DEFAULT_TRANSFORM }
     };
 
     setVideoClips(prev => {
@@ -499,11 +500,12 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
     setTextOverlays([]);
     setTimeline({
       currentTime: 0,
-      duration: 120, // reset to "infinite" default
+      duration: 120,
       isPlaying: false,
       zoom: 60,
       selectedId: null,
-      selectedType: null
+      selectedType: null,
+      markers: []
     });
     audioProcessor.destroy();
   }, []);
