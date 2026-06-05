@@ -1,21 +1,24 @@
 # Video Editor Application
 
-A high-performance, web-based video editing application tailored for Ubuntu desktop environments, focusing on speed and hardware acceleration via WebCodecs and modern web APIs.
+Editor de video web de alto rendimiento, diseñado para Ubuntu desktop, que funciona 100% en el browser sin backend. Permite importar video/audio, componer clips en un timeline multi-pista, aplicar filtros y transiciones, y exportar el resultado en WebM/MP4.
 
-**Stack**: Vite, React, TypeScript, HTML Canvas, WebCodecs API.
+**Stack**: Vite 5, React 18, TypeScript, HTML Canvas 2D, Web Audio API, MediaRecorder.
 
 <!-- BEGIN:MANUAL -->
 ## Documentation Index
 
-- [CLAUDE.md](file:///home/pablo-herrera/Documents/antigravity/jolly-noether/CLAUDE.md) - Project command reference (if created)
-- [Architecture Guide](file:///home/pablo-herrera/Documents/antigravity/jolly-noether/.agents/docs/architecture.md) - Technical structure and data flow
-- [Coding Conventions](file:///home/pablo-herrera/Documents/antigravity/jolly-noether/.agents/docs/conventions.md) - Code style and rules
-- [Setup and Commands](file:///home/pablo-herrera/Documents/antigravity/jolly-noether/.agents/docs/setup.md) - Running the project locally
-- [Adding Features](file:///home/pablo-herrera/Documents/antigravity/jolly-noether/.agents/docs/adding-features.md) - Guide for extensions
+| Archivo | Contenido |
+|---|---|
+| [CLAUDE.md](./CLAUDE.md) | Comandos, arquitectura resumida, patrones clave, limitaciones |
+| [.agents/docs/architecture.md](./.agents/docs/architecture.md) | Módulos, flujo de datos, pipeline de renderizado y exportación |
+| [.agents/docs/conventions.md](./.agents/docs/conventions.md) | Nombrado, estructura, rendimiento, convenciones de estado |
+| [.agents/docs/setup.md](./.agents/docs/setup.md) | Instalación, comandos npm, Docker, notas de desarrollo |
+| [.agents/docs/adding-features.md](./.agents/docs/adding-features.md) | Guías para filtros, transiciones, pistas, extracción de componentes |
 
 ## Key Behavioral Rules
 
-- **Resource Disposal**: Always close and dispose of WebCodecs frames and handles promptly to prevent browser crashes/leaks.
-- **Canvas Rendering**: Keep canvas updates throttled and optimized.
-- **Cross-Tool Sync**: Keep documentation updated as features are built.
+- **Resource Disposal**: Siempre liberar `URL.revokeObjectURL()` y llamar `.remove()` sobre elementos HTML media al borrar assets, para prevenir memory leaks.
+- **Canvas Rendering**: `renderEditorFrame()` es pura — nunca modifica `videoEl.currentTime`. El seek es responsabilidad exclusiva de `syncMediaElements()`.
+- **Audio Singleton**: Usar siempre el singleton `audioProcessor` exportado desde `src/utils/audioProcessor.ts`. No instanciar `AudioProcessor` directamente.
+- **Cross-Tool Sync**: Actualizar la documentación en `.agents/docs/` cuando se hagan cambios estructurales al codebase.
 <!-- END:MANUAL -->
