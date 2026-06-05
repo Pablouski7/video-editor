@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { MediaAsset, VideoClip, AudioClip, TextOverlay, TimelineState, VideoFilters, DEFAULT_TRANSFORM } from '../types/editor';
 import { audioProcessor } from '../utils/audioProcessor';
 import { renderEditorFrame } from '../utils/videoProcessor';
+import { generateWaveform } from '../utils/waveformGenerator';
+import { generateThumbnails } from '../utils/thumbnailGenerator';
 
 const DEFAULT_FILTERS: VideoFilters = {
   brightness: 1,
@@ -288,6 +290,10 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
               return [...prev, newAsset];
             }
           });
+          // Generar thumbnails de forma asíncrona
+          generateThumbnails(file).then(thumbnails => {
+            setAssets(prev => prev.map(a => a.id === id ? { ...a, thumbnails } : a));
+          }).catch(() => {}); // silenciar errores de thumbnails
           resolve(newAsset);
         };
       } else {
@@ -313,6 +319,10 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
               return [...prev, newAsset];
             }
           });
+          // Generar waveform de forma asíncrona
+          generateWaveform(file).then(waveformData => {
+            setAssets(prev => prev.map(a => a.id === id ? { ...a, waveformData } : a));
+          }).catch(() => {}); // silenciar errores de waveform
           resolve(newAsset);
         };
       }

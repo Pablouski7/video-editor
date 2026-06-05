@@ -354,6 +354,7 @@ export default function App() {
       </main>
 
       <TimelinePanel
+        assets={assets}
         videoClips={videoClips}
         audioClips={audioClips}
         textOverlays={textOverlays}

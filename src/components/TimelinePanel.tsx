@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Magnet, Scissors } from 'lucide-react';
-import { VideoClip, AudioClip, TextOverlay, TimelineState } from '../types/editor';
+import { MediaAsset, VideoClip, AudioClip, TextOverlay, TimelineState } from '../types/editor';
 
 interface TimelinePanelProps {
+  assets: MediaAsset[];
   videoClips: VideoClip[];
   audioClips: AudioClip[];
   textOverlays: TextOverlay[];
@@ -18,7 +19,124 @@ interface TimelinePanelProps {
   onContextMenu: (menu: { x: number; y: number; id: string; type: 'video' | 'audio' | 'text' }) => void;
 }
 
+interface AudioClipItemProps {
+  clip: AudioClip;
+  asset: MediaAsset | undefined;
+  timelineZoom: number;
+  isSelected: boolean;
+  onMouseDown: React.MouseEventHandler<HTMLDivElement>;
+  onClick: React.MouseEventHandler<HTMLDivElement>;
+  onContextMenu: React.MouseEventHandler<HTMLDivElement>;
+}
+
+function AudioClipItem({ clip, asset, timelineZoom, isSelected, onMouseDown, onClick, onContextMenu }: AudioClipItemProps) {
+  const waveCanvasRef = useRef<HTMLCanvasElement>(null);
+  const clipWidthPx = clip.duration * timelineZoom;
+
+  useEffect(() => {
+    const canvas = waveCanvasRef.current;
+    const waveformData = asset?.waveformData;
+    if (!canvas || !waveformData) return;
+
+    canvas.width = Math.max(1, clipWidthPx);
+    canvas.height = canvas.offsetHeight || 36;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const barWidth = w / waveformData.length;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+
+    for (let i = 0; i < waveformData.length; i++) {
+      const barHeight = waveformData[i] * h * 0.9;
+      const x = i * barWidth;
+      const y = (h - barHeight) / 2;
+      ctx.fillRect(x, y, Math.max(1, barWidth - 0.5), barHeight);
+    }
+  }, [asset?.waveformData, clipWidthPx]);
+
+  return (
+    <div
+      className={`timeline-clip timeline-clip-audio${isSelected ? ' selected' : ''}`}
+      style={{
+        left: `${clip.startInTimeline * timelineZoom}px`,
+        width: `${clipWidthPx}px`,
+      }}
+      onClick={onClick}
+      onContextMenu={onContextMenu}
+      onMouseDown={onMouseDown}
+    >
+      <canvas
+        ref={waveCanvasRef}
+        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
+      />
+      <div className="clip-handle clip-handle-left" />
+      <span className="clip-title truncate" style={{ position: 'relative', zIndex: 1 }}>{clip.name}</span>
+      <div className="clip-handle clip-handle-right" />
+    </div>
+  );
+}
+
+interface VideoClipItemProps {
+  clip: VideoClip;
+  asset: MediaAsset | undefined;
+  timelineZoom: number;
+  isSelected: boolean;
+  onMouseDown: React.MouseEventHandler<HTMLDivElement>;
+  onClick: React.MouseEventHandler<HTMLDivElement>;
+  onContextMenu: React.MouseEventHandler<HTMLDivElement>;
+}
+
+function VideoClipItem({ clip, asset, timelineZoom, isSelected, onMouseDown, onClick, onContextMenu }: VideoClipItemProps) {
+  const thumbnails = asset?.thumbnails ?? [];
+  const clipWidthPx = clip.duration * timelineZoom;
+
+  const thumbW = 80;
+  const visibleCount = Math.max(1, Math.floor(clipWidthPx / thumbW));
+  const displayThumbs = thumbnails.slice(0, Math.min(visibleCount, thumbnails.length));
+
+  return (
+    <div
+      className={`timeline-clip${isSelected ? ' selected' : ''}`}
+      style={{
+        left: `${clip.startInTimeline * timelineZoom}px`,
+        width: `${clipWidthPx}px`,
+        overflow: 'hidden',
+      }}
+      onClick={onClick}
+      onContextMenu={onContextMenu}
+      onMouseDown={onMouseDown}
+    >
+      {displayThumbs.map((src, i) => src && (
+        <img
+          key={i}
+          src={src}
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: i * thumbW,
+            width: thumbW,
+            height: '100%',
+            objectFit: 'cover',
+            opacity: 0.4,
+            pointerEvents: 'none',
+          }}
+          alt=""
+        />
+      ))}
+      <div className="clip-handle clip-handle-left" />
+      <span className="clip-title truncate" style={{ position: 'relative', zIndex: 1 }}>{clip.name}</span>
+      <div className="clip-handle clip-handle-right" />
+    </div>
+  );
+}
+
 export default function TimelinePanel({
+  assets,
   videoClips,
   audioClips,
   textOverlays,
@@ -346,13 +464,12 @@ export default function TimelinePanel({
             <div className="track-label">Video</div>
             <div className="track-content">
               {videoClips.map((clip) => (
-                <div
+                <VideoClipItem
                   key={clip.id}
-                  className={`timeline-clip ${timeline.selectedId === clip.id ? 'selected' : ''}`}
-                  style={{
-                    left: `${clip.startInTimeline * timeline.zoom}px`,
-                    width: `${clip.duration * timeline.zoom}px`,
-                  }}
+                  clip={clip}
+                  asset={assets.find(a => a.id === clip.assetId)}
+                  timelineZoom={timeline.zoom}
+                  isSelected={timeline.selectedId === clip.id}
                   onClick={(e) => {
                     e.stopPropagation();
                     selectElement(clip.id, 'video');
@@ -378,11 +495,7 @@ export default function TimelinePanel({
                       initialMediaStart: clip.startInMedia,
                     });
                   }}
-                >
-                  <div className="clip-handle clip-handle-left" />
-                  <span className="clip-title truncate">{clip.name}</span>
-                  <div className="clip-handle clip-handle-right" />
-                </div>
+                />
               ))}
             </div>
           </div>
@@ -392,15 +505,12 @@ export default function TimelinePanel({
             <div className="track-label">Audio</div>
             <div className="track-content">
               {audioClips.map((clip) => (
-                <div
+                <AudioClipItem
                   key={clip.id}
-                  className={`timeline-clip timeline-clip-audio ${
-                    timeline.selectedId === clip.id ? 'selected' : ''
-                  }`}
-                  style={{
-                    left: `${clip.startInTimeline * timeline.zoom}px`,
-                    width: `${clip.duration * timeline.zoom}px`,
-                  }}
+                  clip={clip}
+                  asset={assets.find(a => a.id === clip.assetId)}
+                  timelineZoom={timeline.zoom}
+                  isSelected={timeline.selectedId === clip.id}
                   onClick={(e) => {
                     e.stopPropagation();
                     selectElement(clip.id, 'audio');
@@ -426,11 +536,7 @@ export default function TimelinePanel({
                       initialMediaStart: clip.startInMedia,
                     });
                   }}
-                >
-                  <div className="clip-handle clip-handle-left" />
-                  <span className="clip-title truncate">{clip.name}</span>
-                  <div className="clip-handle clip-handle-right" />
-                </div>
+                />
               ))}
             </div>
           </div>
