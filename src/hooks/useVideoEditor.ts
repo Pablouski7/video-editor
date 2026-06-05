@@ -1,0 +1,543 @@
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { MediaAsset, VideoClip, AudioClip, TextOverlay, TimelineState, VideoFilters } from '../types/editor';
+import { audioProcessor } from '../utils/audioProcessor';
+import { renderEditorFrame } from '../utils/videoProcessor';
+
+const DEFAULT_FILTERS: VideoFilters = {
+  brightness: 1,
+  contrast: 1,
+  saturation: 1,
+  grayscale: 0,
+  sepia: 0,
+  invert: 0,
+  blur: 0
+};
+
+export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
+  const [assets, setAssets] = useState<MediaAsset[]>([]);
+  const [videoClips, setVideoClips] = useState<VideoClip[]>([]);
+  const [audioClips, setAudioClips] = useState<AudioClip[]>([]);
+  const [textOverlays, setTextOverlays] = useState<TextOverlay[]>([]);
+  
+  const [timeline, setTimeline] = useState<TimelineState>({
+    currentTime: 0,
+    duration: 120, // default empty timeline duration in seconds ("infinite" feel)
+    isPlaying: false,
+    zoom: 60, // pixels per second
+    selectedId: null,
+    selectedType: null
+  });
+
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState(0);
+
+  // Refs for tracking playback loop
+  const requestRef = useRef<number | null>(null);
+  const previousTimeRef = useRef<number | null>(null);
+  const timelineStateRef = useRef(timeline);
+
+  // Ref-based current time for the RAF loop — avoids React state churn during playback
+  const currentTimeRef = useRef(0);
+  // Timestamp of last React state sync (throttled to ~12fps for UI updates)
+  const lastStateSyncRef = useRef(0);
+
+  // Mirror state into refs so the RAF loop always reads fresh data without stale closures
+  const assetsRef = useRef(assets);
+  const videoClipsRef = useRef(videoClips);
+  const audioClipsRef = useRef(audioClips);
+  const textOverlaysRef = useRef(textOverlays);
+
+  useEffect(() => { assetsRef.current = assets; }, [assets]);
+  useEffect(() => { videoClipsRef.current = videoClips; }, [videoClips]);
+  useEffect(() => { audioClipsRef.current = audioClips; }, [audioClips]);
+  useEffect(() => { textOverlaysRef.current = textOverlays; }, [textOverlays]);
+
+  // Keep ref updated to avoid stale closure in loops
+  useEffect(() => {
+    timelineStateRef.current = timeline;
+    currentTimeRef.current = timeline.currentTime;
+  }, [timeline]);
+
+  // Recalculate total timeline duration whenever clips change.
+  // The timeline always stays at least 120 s so it feels "infinite" like professional editors.
+  // When clips extend beyond the current window, the timeline grows automatically.
+  const MIN_TIMELINE_DURATION = 120;
+  useEffect(() => {
+    let contentEnd = 0;
+
+    videoClips.forEach(clip => {
+      contentEnd = Math.max(contentEnd, clip.startInTimeline + clip.duration);
+    });
+    audioClips.forEach(clip => {
+      contentEnd = Math.max(contentEnd, clip.startInTimeline + clip.duration);
+    });
+    textOverlays.forEach(overlay => {
+      contentEnd = Math.max(contentEnd, overlay.startInTimeline + overlay.duration);
+    });
+
+    // Ensure we always show at least MIN_TIMELINE_DURATION, and grow when content
+    // extends beyond that plus a generous look-ahead buffer.
+    const newDuration = Math.max(MIN_TIMELINE_DURATION, Math.ceil(contentEnd + 30));
+
+    setTimeline(prev => ({
+      ...prev,
+      duration: newDuration
+    }));
+  }, [videoClips, audioClips, textOverlays]);
+
+  // Sync media elements (seeking + play/pause) — single source of truth for videoEl.currentTime
+  const syncMediaElements = useCallback((time: number, playing: boolean) => {
+    const currentAssets = assetsRef.current;
+    const currentVideoClips = videoClipsRef.current;
+    const currentAudioClips = audioClipsRef.current;
+
+    audioProcessor.init();
+    audioProcessor.resume();
+
+    currentAssets.forEach(asset => {
+      const el = asset.element;
+      if (!el) return;
+
+      if (asset.type === 'video') {
+        const activeClip = currentVideoClips.find(
+          clip => clip.assetId === asset.id && time >= clip.startInTimeline && time < clip.startInTimeline + clip.duration
+        );
+
+        if (activeClip) {
+          const timeInClip = time - activeClip.startInTimeline;
+          const targetMediaTime = activeClip.startInMedia + timeInClip * activeClip.speed;
+
+          audioProcessor.connectElement(activeClip.id, el);
+          audioProcessor.setVolume(activeClip.id, activeClip.volume);
+
+          if (activeClip.transition.duration > 0 && timeInClip <= activeClip.transition.duration) {
+            audioProcessor.applyFade(activeClip.id, 'in', activeClip.transition.duration, activeClip.startInTimeline + activeClip.duration, time);
+          }
+
+          // Only seek if NOT already seeking AND drift exceeds threshold.
+          // During active playback use a relaxed threshold — the browser's native
+          // playback keeps the video element advancing; micro-correcting its
+          // currentTime every frame is what causes the flicker.
+          const driftThreshold = playing ? 0.5 : 0.05;
+          if (!el.seeking && Math.abs(el.currentTime - targetMediaTime) > driftThreshold) {
+            el.currentTime = targetMediaTime;
+          }
+
+          if (playing) {
+            el.playbackRate = activeClip.speed;
+            if (el.paused) {
+              el.play().catch(() => {});
+            }
+          } else {
+            el.pause();
+          }
+        } else {
+          el.pause();
+        }
+      } else if (asset.type === 'audio') {
+        const activeClip = currentAudioClips.find(
+          clip => clip.assetId === asset.id && time >= clip.startInTimeline && time < clip.startInTimeline + clip.duration
+        );
+
+        if (activeClip) {
+          const timeInClip = time - activeClip.startInTimeline;
+          const targetMediaTime = activeClip.startInMedia + timeInClip;
+
+          audioProcessor.connectElement(activeClip.id, el);
+          audioProcessor.setVolume(activeClip.id, activeClip.volume);
+
+          const driftThreshold = playing ? 0.5 : 0.05;
+          if (!el.seeking && Math.abs(el.currentTime - targetMediaTime) > driftThreshold) {
+            el.currentTime = targetMediaTime;
+          }
+
+          if (playing) {
+            if (el.paused) {
+              el.play().catch(() => {});
+            }
+          } else {
+            el.pause();
+          }
+        } else {
+          el.pause();
+        }
+      }
+    });
+  }, []); // No deps — reads everything from refs
+
+  // RequestAnimationFrame playback loop.
+  // Renders directly to canvas and throttles React state updates.
+  const playLoop = useCallback((timestamp: number) => {
+    if (previousTimeRef.current !== null) {
+      const elapsed = (timestamp - previousTimeRef.current) / 1000;
+      const { duration, isPlaying } = timelineStateRef.current;
+
+      if (isPlaying) {
+        let newTime = currentTimeRef.current + elapsed;
+        
+        if (newTime >= duration - 0.1) {
+          // Reached end — stop playback
+          newTime = 0;
+          currentTimeRef.current = 0;
+          setTimeline(prev => ({ ...prev, isPlaying: false, currentTime: 0 }));
+          syncMediaElements(0, false);
+          // Final render at time 0
+          if (canvasRef.current) {
+            renderEditorFrame(canvasRef.current, 0, videoClipsRef.current, assetsRef.current, textOverlaysRef.current);
+          }
+          previousTimeRef.current = null;
+          return;
+        } else {
+          currentTimeRef.current = newTime;
+
+          // Sync media elements (seeking + play/pause)
+          syncMediaElements(newTime, true);
+
+          // Render canvas DIRECTLY from the RAF loop — no React round-trip
+          if (canvasRef.current) {
+            renderEditorFrame(canvasRef.current, newTime, videoClipsRef.current, assetsRef.current, textOverlaysRef.current);
+          }
+
+          // Throttle React state updates for the time readout UI (~12fps is plenty)
+          if (timestamp - lastStateSyncRef.current > 80) {
+            lastStateSyncRef.current = timestamp;
+            setTimeline(prev => ({ ...prev, currentTime: newTime }));
+          }
+        }
+      }
+    }
+    previousTimeRef.current = timestamp;
+    requestRef.current = requestAnimationFrame(playLoop);
+  }, [syncMediaElements, canvasRef]);
+
+  // Handle play/pause toggles
+  useEffect(() => {
+    if (timeline.isPlaying) {
+      previousTimeRef.current = null;
+      lastStateSyncRef.current = 0;
+      requestRef.current = requestAnimationFrame(playLoop);
+    } else {
+      if (requestRef.current) {
+        cancelAnimationFrame(requestRef.current);
+      }
+      // When pausing, do a final sync + render at exact paused time
+      syncMediaElements(timeline.currentTime, false);
+      if (canvasRef.current) {
+        renderEditorFrame(canvasRef.current, timeline.currentTime, videoClipsRef.current, assetsRef.current, textOverlaysRef.current);
+      }
+    }
+
+    return () => {
+      if (requestRef.current) {
+        cancelAnimationFrame(requestRef.current);
+      }
+    };
+  }, [timeline.isPlaying, playLoop, syncMediaElements, canvasRef]);
+
+  const togglePlay = useCallback(() => {
+    setTimeline(prev => ({ ...prev, isPlaying: !prev.isPlaying }));
+  }, []);
+
+  const seek = useCallback((time: number) => {
+    const boundedTime = Math.max(0, Math.min(time, timelineStateRef.current.duration));
+    currentTimeRef.current = boundedTime;
+    setTimeline(prev => ({ ...prev, currentTime: boundedTime }));
+    syncMediaElements(boundedTime, timelineStateRef.current.isPlaying);
+    // Render immediately for scrubbing responsiveness
+    if (canvasRef.current) {
+      renderEditorFrame(canvasRef.current, boundedTime, videoClipsRef.current, assetsRef.current, textOverlaysRef.current);
+    }
+  }, [syncMediaElements, canvasRef]);
+
+  // Asset management
+  const addAsset = useCallback((file: File): Promise<MediaAsset> => {
+    return new Promise((resolve) => {
+      const type = file.type.startsWith('audio/') ? 'audio' : 'video';
+      const url = URL.createObjectURL(file);
+      
+      // Check if there is an asset with the same name that lacks an element (loaded from project JSON)
+      const existingAsset = assetsRef.current.find(a => a.name === file.name && !a.element);
+      const id = existingAsset ? existingAsset.id : Math.random().toString(36).substring(2, 9);
+      
+      if (type === 'video') {
+        const video = document.createElement('video');
+        video.src = url;
+        video.preload = 'auto';
+        video.muted = false; // must NOT be muted — audio is routed through Web Audio API (audioProcessor)
+        video.playsInline = true;
+        video.crossOrigin = 'anonymous';
+
+        video.onloadedmetadata = () => {
+          const newAsset: MediaAsset = {
+            id,
+            name: file.name,
+            type,
+            url,
+            file,
+            duration: video.duration,
+            width: video.videoWidth,
+            height: video.videoHeight,
+            element: video
+          };
+          setAssets(prev => {
+            const exists = prev.some(a => a.id === id);
+            if (exists) {
+              return prev.map(a => a.id === id ? newAsset : a);
+            } else {
+              return [...prev, newAsset];
+            }
+          });
+          resolve(newAsset);
+        };
+      } else {
+        const audio = document.createElement('audio');
+        audio.src = url;
+        audio.preload = 'auto';
+
+        audio.onloadedmetadata = () => {
+          const newAsset: MediaAsset = {
+            id,
+            name: file.name,
+            type,
+            url,
+            file,
+            duration: audio.duration,
+            element: audio
+          };
+          setAssets(prev => {
+            const exists = prev.some(a => a.id === id);
+            if (exists) {
+              return prev.map(a => a.id === id ? newAsset : a);
+            } else {
+              return [...prev, newAsset];
+            }
+          });
+          resolve(newAsset);
+        };
+      }
+    });
+  }, []);
+
+  const deleteAsset = useCallback((assetId: string) => {
+    setAssets(prev => {
+      const asset = prev.find(a => a.id === assetId);
+      if (asset) {
+        URL.revokeObjectURL(asset.url);
+        asset.element?.remove();
+      }
+      return prev.filter(a => a.id !== assetId);
+    });
+    // Remove related clips
+    setVideoClips(prev => prev.filter(c => c.assetId !== assetId));
+    setAudioClips(prev => prev.filter(c => c.assetId !== assetId));
+    setTimeline(prev => prev.selectedId ? { ...prev, selectedId: null, selectedType: null } : prev);
+  }, []);
+
+  // Video Clip management
+  const addVideoClip = useCallback((assetId: string) => {
+    const asset = assetsRef.current.find(a => a.id === assetId);
+    if (!asset || asset.type !== 'video') return;
+
+    // Place clip at current playhead or sequential start
+    const startInTimeline = timelineStateRef.current.currentTime;
+
+    const newClip: VideoClip = {
+      id: `clip_${Math.random().toString(36).substring(2, 9)}`,
+      assetId,
+      name: asset.name,
+      startInTimeline,
+      duration: asset.duration, // Use full asset duration
+      startInMedia: 0,
+      speed: 1,
+      volume: 1,
+      filters: { ...DEFAULT_FILTERS },
+      transition: {
+        type: 'none',
+        duration: 0
+      }
+    };
+
+    setVideoClips(prev => {
+      // Re-sort clips by timeline start
+      const updated = [...prev, newClip];
+      return updated.sort((a, b) => a.startInTimeline - b.startInTimeline);
+    });
+  }, []);
+
+  const updateVideoClip = useCallback((clipId: string, updates: Partial<VideoClip>) => {
+    setVideoClips(prev =>
+      prev.map(clip => (clip.id === clipId ? { ...clip, ...updates } : clip))
+    );
+  }, []);
+
+  const splitVideoClip = useCallback((clipId: string, timelineTime: number) => {
+    const clips = videoClipsRef.current;
+    const clipIndex = clips.findIndex(c => c.id === clipId);
+    if (clipIndex === -1) return;
+
+    const clip = clips[clipIndex];
+    if (timelineTime <= clip.startInTimeline || timelineTime >= clip.startInTimeline + clip.duration) {
+      return; // Split point outside clip bounds
+    }
+
+    const timeOffset = timelineTime - clip.startInTimeline;
+    const mediaSplitPoint = clip.startInMedia + timeOffset * clip.speed;
+
+    // Create second clip
+    const secondClip: VideoClip = {
+      ...clip,
+      id: `clip_${Math.random().toString(36).substring(2, 9)}`,
+      startInTimeline: timelineTime,
+      duration: clip.duration - timeOffset,
+      startInMedia: mediaSplitPoint,
+      transition: { type: 'none', duration: 0 } // split clips shouldn't auto transition
+    };
+
+    // Update first clip duration
+    const updatedFirstClip: VideoClip = {
+      ...clip,
+      duration: timeOffset
+    };
+
+    setVideoClips(prev => {
+      const filtered = prev.filter(c => c.id !== clipId);
+      return [...filtered, updatedFirstClip, secondClip].sort((a, b) => a.startInTimeline - b.startInTimeline);
+    });
+  }, []);
+
+  // Audio Clip management
+  const addAudioClip = useCallback((assetId: string) => {
+    const asset = assetsRef.current.find(a => a.id === assetId);
+    if (!asset || asset.type !== 'audio') return;
+
+    const startInTimeline = timelineStateRef.current.currentTime;
+
+    const newClip: AudioClip = {
+      id: `audio_${Math.random().toString(36).substring(2, 9)}`,
+      assetId,
+      name: asset.name,
+      startInTimeline,
+      duration: asset.duration,
+      startInMedia: 0,
+      volume: 1
+    };
+
+    setAudioClips(prev => [...prev, newClip]);
+  }, []);
+
+  const updateAudioClip = useCallback((clipId: string, updates: Partial<AudioClip>) => {
+    setAudioClips(prev =>
+      prev.map(clip => (clip.id === clipId ? { ...clip, ...updates } : clip))
+    );
+  }, []);
+
+  // Text Overlay management
+  const addTextOverlay = useCallback(() => {
+    const startInTimeline = timelineStateRef.current.currentTime;
+    
+    const newOverlay: TextOverlay = {
+      id: `text_${Math.random().toString(36).substring(2, 9)}`,
+      text: 'EDITAR TEXTO',
+      startInTimeline,
+      duration: 3, // 3 seconds default
+      x: 50, // center
+      y: 75, // lower third
+      style: {
+        fontSize: 36,
+        color: '#ffffff',
+        strokeColor: '#000000',
+        strokeWidth: 4
+      }
+    };
+
+    setTextOverlays(prev => [...prev, newOverlay]);
+  }, []);
+
+  const updateTextOverlay = useCallback((id: string, updates: Partial<TextOverlay>) => {
+    setTextOverlays(prev =>
+      prev.map(o => (o.id === id ? { ...o, ...updates } : o))
+    );
+  }, []);
+
+  // Delete clip
+  const deleteClip = useCallback((id: string, type: 'video' | 'audio' | 'text') => {
+    if (type === 'video') {
+      setVideoClips(prev => prev.filter(c => c.id !== id));
+    } else if (type === 'audio') {
+      setAudioClips(prev => prev.filter(c => c.id !== id));
+    } else if (type === 'text') {
+      setTextOverlays(prev => prev.filter(c => c.id !== id));
+    }
+
+    setTimeline(prev => {
+      if (prev.selectedId === id) {
+        return { ...prev, selectedId: null, selectedType: null };
+      }
+      return prev;
+    });
+  }, []);
+
+  // Zoom management
+  const setZoom = useCallback((zoom: number) => {
+    setTimeline(prev => ({ ...prev, zoom: Math.max(15, Math.min(zoom, 300)) }));
+  }, []);
+
+  // Handle selection
+  const selectElement = useCallback((id: string | null, type: 'video' | 'audio' | 'text' | null) => {
+    setTimeline(prev => ({ ...prev, selectedId: id, selectedType: type }));
+  }, []);
+
+  // Clear timeline and dispose elements
+  const clearTimeline = useCallback(() => {
+    assetsRef.current.forEach(a => {
+      URL.revokeObjectURL(a.url);
+      a.element?.remove();
+    });
+    setAssets([]);
+    setVideoClips([]);
+    setAudioClips([]);
+    setTextOverlays([]);
+    setTimeline({
+      currentTime: 0,
+      duration: 120, // reset to "infinite" default
+      isPlaying: false,
+      zoom: 60,
+      selectedId: null,
+      selectedType: null
+    });
+    audioProcessor.destroy();
+  }, []);
+
+  return {
+    assets,
+    videoClips,
+    audioClips,
+    textOverlays,
+    timeline,
+    isExporting,
+    exportProgress,
+    setIsExporting,
+    setExportProgress,
+    addAsset,
+    deleteAsset,
+    addVideoClip,
+    updateVideoClip,
+    splitVideoClip,
+    addAudioClip,
+    updateAudioClip,
+    addTextOverlay,
+    updateTextOverlay,
+    deleteClip,
+    togglePlay,
+    seek,
+    setZoom,
+    selectElement,
+    clearTimeline,
+    setAssets,
+    setVideoClips,
+    setAudioClips,
+    setTextOverlays,
+    setTimeline
+  };
+}
+export type UseVideoEditorReturn = ReturnType<typeof useVideoEditor>;

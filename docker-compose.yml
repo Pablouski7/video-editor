@@ -1,0 +1,15 @@
+version: '3.8'
+
+services:
+  video-editor:
+    build: .
+    container_name: video-editor-app
+    ports:
+      - "5173:5173"
+    volumes:
+      - .:/app
+      - /app/node_modules
+    environment:
+      - CHOKIDAR_USEPOLLING=true # Useful for file-watching in Docker on Linux/WSL
+    stdin_open: true
+    tty: true
