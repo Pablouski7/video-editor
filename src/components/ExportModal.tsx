@@ -1,11 +1,13 @@
 import { Loader2 } from 'lucide-react';
+import React from 'react';
 
 interface ExportModalProps {
   isExporting: boolean;
   exportProgress: number;
+  children?: React.ReactNode;
 }
 
-export default function ExportModal({ isExporting, exportProgress }: ExportModalProps) {
+export default function ExportModal({ isExporting, exportProgress, children }: ExportModalProps) {
   if (!isExporting) return null;
 
   return (
@@ -45,6 +47,7 @@ export default function ExportModal({ isExporting, exportProgress }: ExportModal
           <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', textAlign: 'center' }}>
             Por favor, mantén esta ventana activa para asegurar una tasa de frames uniforme.
           </p>
+          {children}
         </div>
       </div>
       <style>{`
