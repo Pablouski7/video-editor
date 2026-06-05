@@ -39,12 +39,12 @@ Estado global del editor. Exporta:
 |---|---|
 | `addAsset(file)` | Crea `MediaAsset` (video, audio o imagen) con elemento HTML cacheado |
 | `deleteAsset(id)` | Elimina asset y libera `URL.revokeObjectURL()` |
-| `addVideoClip(assetId)` | Añade clip al timeline en la posición del playhead |
+| `addVideoClip(assetId, options?)` | Añade clip al timeline en el playhead o en `{ startInTimeline, trackIndex }` para drops precisos |
 | `updateVideoClip(id, changes)` | Actualiza campos de un clip de video |
 | `splitVideoClip(clipId, time)` | Divide un clip en dos en el punto indicado |
-| `addAudioClip(assetId)` | Añade clip de audio al timeline |
+| `addAudioClip(assetId, options?)` | Añade clip de audio en el playhead o en `{ startInTimeline, trackIndex }` |
 | `updateAudioClip(id, changes)` | Actualiza campos de un clip de audio |
-| `addTextOverlay()` | Añade un text overlay de 3 s por defecto |
+| `addTextOverlay(options?)` | Añade un text overlay de 3 s por defecto, opcionalmente en una pista concreta |
 | `updateTextOverlay(id, changes)` | Actualiza campos de un text overlay |
 | `deleteClip(id, type)` | Elimina clip de video/audio/texto |
 | `deleteClipRipple(id, type)` | Elimina clip y desplaza a la izquierda todos los clips posteriores |
@@ -68,9 +68,9 @@ Tipos canónicos del proyecto:
 - `VideoFilters` — brightness/contrast/saturation/grayscale/sepia/invert/blur
 - `ClipTransform` — crop/pan/zoom (cropX/Y/W/H, panX/Y, scale); `DEFAULT_TRANSFORM` exportado
 - `TransitionType` — `'none' | 'fade-black' | 'crossfade' | 'slide-left' | 'zoom-in' | 'wipe-right' | 'push-up'`
-- `VideoClip` — segmento en el timeline; incluye `trackIndex`, `clipType` (`'video'|'image'`), `transform`, `pip` (para Picture-in-Picture)
-- `AudioClip` — segmento de audio en el timeline
-- `TextOverlay` — texto superpuesto con posición y estilo
+- `VideoClip` — segmento en el timeline; incluye `trackIndex`, `clipType` (`'video'|'image'`), `transform`, `pip` (para Picture-in-Picture) y `transition.in/out`
+- `AudioClip` — segmento de audio en el timeline; incluye `trackIndex` para multicapa
+- `TextOverlay` — texto superpuesto con posición, estilo y `trackIndex` para multicapa
 - `EditorSnapshot` — snapshot completo del estado para undo/redo
 - `TimelineMarker` — marcador en el timeline (`id`, `time`)
 - `TimelineState` — playhead, duración, zoom, selección, `markers`
@@ -92,7 +92,7 @@ Funciones puras de renderizado canvas:
 - `drawVideoFrame(ctx, videoEl, w, h, filters)` — dibuja un frame con CSS filters
 - `applyFiltersToContext(ctx, filters)` — convierte `VideoFilters` a string CSS filter
 
-Transiciones implementadas: `fade-black`, `crossfade`, `slide-left`, `zoom-in`, `wipe-right`, `push-up`.
+Transiciones implementadas: `fade-black`, `crossfade`, `slide-left`, `zoom-in`, `wipe-right`, `push-up`. `VideoClip.transition` usa bordes `in`/`out`; proyectos antiguos con `{ type, duration }` se normalizan como entrada.
 
 ### `src/utils/thumbnailGenerator.ts`
 Genera miniaturas JPEG (data URLs) de clips de video para mostrar en el timeline. Se invoca al importar assets de video.
@@ -114,7 +114,7 @@ File drop/select
     ↓
 addAsset() → MediaAsset { element: HTMLVideoElement | HTMLAudioElement }
     ↓
-addVideoClip() → VideoClip { startInTimeline, startInMedia, duration, filters, transition }
+addVideoClip() → VideoClip { startInTimeline, startInMedia, duration, filters, transition: { in, out }, trackIndex }
     ↓
 RAF loop (isPlaying=true)
     ├── syncMediaElements() — busca clip activo y sincroniza videoEl.currentTime
@@ -126,3 +126,10 @@ exportVideoProject() — MediaRecorder graba canvas + audio en tiempo real
 ## Gestión de duración del timeline
 
 El timeline siempre tiene mínimo 120 s. Cuando los clips se extienden más allá de la ventana actual, el timeline crece automáticamente (`Math.max(MIN_TIMELINE_DURATION, Math.ceil(contentEnd + 30))`).
+
+
+## Timeline y drops
+
+El panel multimedia emite drag data `application/x-veloedit-asset`. `TimelinePanel` calcula `startInTimeline` por posición X y `trackIndex` por la fila bajo el cursor. Video e imagen caen solo en filas de video/overlay; audio cae en filas de audio. Cada grupo de pistas muestra las filas usadas más una fila vacía para crear nuevas capas.
+
+El preview canvas permite arrastre directo del elemento seleccionado: textos actualizan `x/y`; clips de video en overlay actualizan `pip.x/y`; clips de video principales actualizan `transform.panX/panY`.

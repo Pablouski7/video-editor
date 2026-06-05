@@ -1,4 +1,23 @@
-import { VideoClip, MediaAsset, TextOverlay, VideoFilters, ClipTransform, DEFAULT_TRANSFORM } from '../types/editor';
+import { VideoClip, MediaAsset, TextOverlay, VideoFilters, ClipTransform, DEFAULT_TRANSFORM, ClipTransition, ClipTransitionEdge, DEFAULT_TRANSITION } from '../types/editor';
+
+
+export function normalizeTransition(transition: VideoClip['transition'] | undefined): ClipTransition {
+  if (!transition) return DEFAULT_TRANSITION;
+  if ('type' in transition) {
+    return {
+      in: transition,
+      out: DEFAULT_TRANSITION.out,
+    };
+  }
+  return {
+    in: transition.in ?? DEFAULT_TRANSITION.in,
+    out: transition.out ?? DEFAULT_TRANSITION.out,
+  };
+}
+
+function clamp01(value: number) {
+  return Math.max(0, Math.min(1, value));
+}
 
 // Utility to apply filters to a Canvas 2D context
 export function applyFiltersToContext(ctx: CanvasRenderingContext2D, filters: VideoFilters) {
@@ -59,7 +78,7 @@ function renderTransition(
   width: number,
   height: number
 ) {
-  const transType = activeClip.transition.type;
+  const transType = normalizeTransition(activeClip.transition).in.type;
 
   if (transType === 'fade-black') {
     if (progress < 0.5) {
@@ -118,6 +137,77 @@ function renderTransition(
   }
 }
 
+
+function renderSingleClipWithEdgeTransition(
+  ctx: CanvasRenderingContext2D,
+  videoEl: HTMLVideoElement | HTMLImageElement,
+  clip: VideoClip,
+  edge: ClipTransitionEdge,
+  progress: number,
+  width: number,
+  height: number,
+  direction: 'in' | 'out'
+) {
+  const easedProgress = clamp01(progress);
+  const isOut = direction === 'out';
+  const reveal = isOut ? 1 - easedProgress : easedProgress;
+  const hide = isOut ? easedProgress : 1 - easedProgress;
+
+  if (edge.type === 'none') {
+    drawVideoFrame(ctx, videoEl, width, height, clip.filters, clip.transform);
+    return;
+  }
+
+  if (edge.type === 'fade-black' || edge.type === 'crossfade') {
+    ctx.save();
+    ctx.globalAlpha = reveal;
+    drawVideoFrame(ctx, videoEl, width, height, clip.filters, clip.transform);
+    ctx.restore();
+    return;
+  }
+
+  if (edge.type === 'slide-left') {
+    ctx.save();
+    ctx.translate(isOut ? -hide * width : (1 - reveal) * width, 0);
+    drawVideoFrame(ctx, videoEl, width, height, clip.filters, clip.transform);
+    ctx.restore();
+    return;
+  }
+
+  if (edge.type === 'zoom-in') {
+    const scale = isOut ? 1 + hide * 0.35 : 1 + (1 - reveal) * 0.35;
+    ctx.save();
+    ctx.translate(width / 2, height / 2);
+    ctx.scale(scale, scale);
+    ctx.translate(-width / 2, -height / 2);
+    ctx.globalAlpha = reveal;
+    drawVideoFrame(ctx, videoEl, width, height, clip.filters, clip.transform);
+    ctx.restore();
+    return;
+  }
+
+  if (edge.type === 'wipe-right') {
+    ctx.save();
+    ctx.beginPath();
+    const clipW = width * reveal;
+    ctx.rect(isOut ? width - clipW : 0, 0, clipW, height);
+    ctx.clip();
+    drawVideoFrame(ctx, videoEl, width, height, clip.filters, clip.transform);
+    ctx.restore();
+    return;
+  }
+
+  if (edge.type === 'push-up') {
+    ctx.save();
+    ctx.translate(0, isOut ? -hide * height : (1 - reveal) * height);
+    drawVideoFrame(ctx, videoEl, width, height, clip.filters, clip.transform);
+    ctx.restore();
+    return;
+  }
+
+  drawVideoFrame(ctx, videoEl, width, height, clip.filters, clip.transform);
+}
+
 // Main rendering function for the video editor canvas.
 // This is a PURE draw function — it never sets videoEl.currentTime.
 // All seeking/sync is handled exclusively by syncMediaPlayback in the hook.
@@ -160,19 +250,35 @@ export function renderEditorFrame(
 
       if (activeClip.clipType === 'image') {
         // Render static image
-        const imageEl = asset?.element as HTMLImageElement | undefined;
+        const imageEl = asset?.element as unknown as HTMLImageElement | undefined;
         if (imageEl && imageEl.complete && imageEl.naturalWidth > 0) {
           ctx.save();
-          applyFiltersToContext(ctx, activeClip.filters);
           if (activeClip.pip && trackIdx > 0) {
             // PiP mode: configurable position and scale
             const pipW = width * activeClip.pip.scale;
             const pipH = height * activeClip.pip.scale;
             const pipX = (activeClip.pip.x / 100) * width;
             const pipY = (activeClip.pip.y / 100) * height;
+            applyFiltersToContext(ctx, activeClip.filters);
             ctx.drawImage(imageEl, pipX, pipY, pipW, pipH);
+          } else if (trackIdx === 0) {
+            const timeInClip = currentTime - activeClip.startInTimeline;
+            const transition = normalizeTransition(activeClip.transition);
+            const inDuration = Math.min(transition.in.duration, activeClip.duration / 2);
+            const outDuration = Math.min(transition.out.duration, activeClip.duration / 2);
+            const isInTransition = transition.in.type !== 'none' && inDuration > 0 && timeInClip <= inDuration;
+            const isOutTransition = transition.out.type !== 'none' && outDuration > 0 && timeInClip >= activeClip.duration - outDuration;
+            if (isOutTransition) {
+              renderSingleClipWithEdgeTransition(ctx, imageEl, activeClip, transition.out, (timeInClip - (activeClip.duration - outDuration)) / outDuration, width, height, 'out');
+            } else if (isInTransition) {
+              renderSingleClipWithEdgeTransition(ctx, imageEl, activeClip, transition.in, timeInClip / inDuration, width, height, 'in');
+            } else {
+              drawVideoFrame(ctx, imageEl, width, height, activeClip.filters, activeClip.transform);
+            }
           } else {
+            ctx.globalAlpha = 0.85;
             drawVideoFrame(ctx, imageEl, width, height, activeClip.filters, activeClip.transform);
+            ctx.globalAlpha = 1;
           }
           ctx.restore();
         }
@@ -196,21 +302,40 @@ export function renderEditorFrame(
           applyFiltersToContext(ctx, activeClip.filters);
           ctx.drawImage(videoEl, pipX, pipY, pipW, pipH);
         } else if (trackIdx === 0) {
-          // Main track: check for transitions
+          // Main track: check for entry/exit transitions
           const timeInClip = currentTime - activeClip.startInTimeline;
-          const transitionDuration = activeClip.transition.duration;
-          const isInTransition = transitionDuration > 0 && timeInClip <= transitionDuration;
+          const transition = normalizeTransition(activeClip.transition);
+          const inDuration = Math.min(transition.in.duration, activeClip.duration / 2);
+          const outDuration = Math.min(transition.out.duration, activeClip.duration / 2);
+          const isInTransition = transition.in.type !== 'none' && inDuration > 0 && timeInClip <= inDuration;
+          const isOutTransition = transition.out.type !== 'none' && outDuration > 0 && timeInClip >= activeClip.duration - outDuration;
 
-          // Find the previous clip on the same track for transition
+          // Find adjacent clips on the same track for transition blends.
           const clipsOnTrack = sortedClips.filter(c => c.trackIndex === 0);
           const activeIndex = clipsOnTrack.findIndex(c => c.id === activeClip.id);
           const prevClip = activeIndex > 0 ? clipsOnTrack[activeIndex - 1] : null;
+          const nextClip = activeIndex >= 0 && activeIndex < clipsOnTrack.length - 1 ? clipsOnTrack[activeIndex + 1] : null;
           const prevAsset = prevClip ? assets.find(a => a.id === prevClip.assetId) : null;
+          const nextAsset = nextClip ? assets.find(a => a.id === nextClip.assetId) : null;
           const prevVideoEl = prevAsset?.element as HTMLVideoElement | undefined;
+          const nextVideoEl = nextAsset?.element as HTMLVideoElement | undefined;
 
           if (isInTransition && prevClip && prevVideoEl && prevVideoEl.readyState >= 2) {
-            const progress = timeInClip / transitionDuration;
+            const progress = timeInClip / inDuration;
             renderTransition(ctx, videoEl, prevVideoEl, activeClip, prevClip, progress, width, height);
+          } else if (isOutTransition) {
+            const progress = (timeInClip - (activeClip.duration - outDuration)) / outDuration;
+            if (nextClip && nextVideoEl && nextVideoEl.readyState >= 2 && transition.out.type === 'crossfade') {
+              drawVideoFrame(ctx, videoEl, width, height, activeClip.filters, activeClip.transform);
+              ctx.save();
+              ctx.globalAlpha = clamp01(progress);
+              drawVideoFrame(ctx, nextVideoEl, width, height, nextClip.filters, nextClip.transform);
+              ctx.restore();
+            } else {
+              renderSingleClipWithEdgeTransition(ctx, videoEl, activeClip, transition.out, progress, width, height, 'out');
+            }
+          } else if (isInTransition) {
+            renderSingleClipWithEdgeTransition(ctx, videoEl, activeClip, transition.in, timeInClip / inDuration, width, height, 'in');
           } else {
             drawVideoFrame(ctx, videoEl, width, height, activeClip.filters, activeClip.transform);
           }

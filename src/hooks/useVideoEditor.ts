@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { MediaAsset, VideoClip, AudioClip, TextOverlay, TimelineState, TimelineMarker, VideoFilters, DEFAULT_TRANSFORM, EditorSnapshot } from '../types/editor';
+import { MediaAsset, VideoClip, AudioClip, TextOverlay, TimelineState, TimelineMarker, VideoFilters, DEFAULT_TRANSFORM, DEFAULT_TRANSITION, EditorSnapshot } from '../types/editor';
 import { audioProcessor } from '../utils/audioProcessor';
-import { renderEditorFrame } from '../utils/videoProcessor';
+import { renderEditorFrame, normalizeTransition } from '../utils/videoProcessor';
 import { generateWaveform } from '../utils/waveformGenerator';
 import { generateThumbnails } from '../utils/thumbnailGenerator';
 
@@ -162,8 +162,11 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
           audioProcessor.connectElement(activeClip.id, el);
           audioProcessor.setVolume(activeClip.id, activeClip.volume);
 
-          if (activeClip.transition.duration > 0 && timeInClip <= activeClip.transition.duration) {
-            audioProcessor.applyFade(activeClip.id, 'in', activeClip.transition.duration, activeClip.startInTimeline + activeClip.duration, time);
+          const transition = normalizeTransition(activeClip.transition);
+          if (transition.in.duration > 0 && timeInClip <= transition.in.duration) {
+            audioProcessor.applyFade(activeClip.id, 'in', transition.in.duration, activeClip.startInTimeline + activeClip.duration, time);
+          } else if (transition.out.duration > 0 && timeInClip >= activeClip.duration - transition.out.duration) {
+            audioProcessor.applyFade(activeClip.id, 'out', transition.out.duration, activeClip.startInTimeline + activeClip.duration, time);
           }
 
           const driftThreshold = playing ? 0.5 : 0.05;
@@ -273,6 +276,19 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
       }
     };
   }, [timeline.isPlaying, playLoop, syncMediaElements, canvasRef]);
+
+
+  // Keep the paused preview live when clip/text properties change from sliders or canvas drag.
+  useEffect(() => {
+    if (timeline.isPlaying || !canvasRef.current) return;
+    renderEditorFrame(
+      canvasRef.current,
+      timeline.currentTime,
+      videoClipsRef.current,
+      assetsRef.current,
+      textOverlaysRef.current
+    );
+  }, [videoClips, textOverlays, assets, timeline.currentTime, timeline.isPlaying, canvasRef]);
 
   const togglePlay = useCallback(() => {
     setTimeline(prev => ({ ...prev, isPlaying: !prev.isPlaying }));
@@ -412,11 +428,14 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
   }, [pushToHistory]);
 
   // Video Clip management
-  const addVideoClip = useCallback((assetId: string, trackIndex = 0) => {
+  const addVideoClip = useCallback((assetId: string, options: number | { startInTimeline?: number; trackIndex?: number } = 0) => {
     const asset = assetsRef.current.find(a => a.id === assetId);
     if (!asset || (asset.type !== 'video' && asset.type !== 'image')) return;
 
-    const startInTimeline = timelineStateRef.current.currentTime;
+    const startInTimeline = typeof options === 'number'
+      ? timelineStateRef.current.currentTime
+      : options.startInTimeline ?? timelineStateRef.current.currentTime;
+    const trackIndex = typeof options === 'number' ? options : options.trackIndex ?? 0;
 
     const newClip: VideoClip = {
       id: `clip_${Math.random().toString(36).substring(2, 9)}`,
@@ -428,7 +447,7 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
       speed: 1,
       volume: 1,
       filters: { ...DEFAULT_FILTERS },
-      transition: { type: 'none', duration: 0 },
+      transition: { in: { ...DEFAULT_TRANSITION.in }, out: { ...DEFAULT_TRANSITION.out } },
       trackIndex,
       clipType: asset.type === 'image' ? 'image' : 'video',
       transform: { ...DEFAULT_TRANSFORM }
@@ -444,7 +463,11 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
   }, [pushToHistory]);
 
   const updateVideoClip = useCallback((clipId: string, updates: Partial<VideoClip>, skipHistory = false) => {
-    const newVideoClips = videoClipsRef.current.map(clip => clip.id === clipId ? { ...clip, ...updates } : clip);
+    const newVideoClips = videoClipsRef.current.map(clip => {
+      if (clip.id !== clipId) return clip;
+      const next = { ...clip, ...updates };
+      return { ...next, transition: normalizeTransition(next.transition) };
+    });
     if (!skipHistory) {
       pushToHistory({
         videoClips: newVideoClips,
@@ -474,7 +497,7 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
       startInTimeline: timelineTime,
       duration: clip.duration - timeOffset,
       startInMedia: mediaSplitPoint,
-      transition: { type: 'none', duration: 0 }
+      transition: { in: { ...DEFAULT_TRANSITION.in }, out: { ...DEFAULT_TRANSITION.out } }
     };
 
     const updatedFirstClip: VideoClip = {
@@ -494,11 +517,12 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
   }, [pushToHistory]);
 
   // Audio Clip management
-  const addAudioClip = useCallback((assetId: string) => {
+  const addAudioClip = useCallback((assetId: string, options: { startInTimeline?: number; trackIndex?: number } = {}) => {
     const asset = assetsRef.current.find(a => a.id === assetId);
     if (!asset || asset.type !== 'audio') return;
 
-    const startInTimeline = timelineStateRef.current.currentTime;
+    const startInTimeline = options.startInTimeline ?? timelineStateRef.current.currentTime;
+    const trackIndex = options.trackIndex ?? 0;
 
     const newClip: AudioClip = {
       id: `audio_${Math.random().toString(36).substring(2, 9)}`,
@@ -507,7 +531,8 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
       startInTimeline,
       duration: asset.duration,
       startInMedia: 0,
-      volume: 1
+      volume: 1,
+      trackIndex
     };
 
     const newAudioClips = [...audioClipsRef.current, newClip];
@@ -532,14 +557,16 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
   }, [pushToHistory]);
 
   // Text Overlay management
-  const addTextOverlay = useCallback(() => {
-    const startInTimeline = timelineStateRef.current.currentTime;
+  const addTextOverlay = useCallback((options: { startInTimeline?: number; trackIndex?: number } = {}) => {
+    const startInTimeline = options.startInTimeline ?? timelineStateRef.current.currentTime;
+    const trackIndex = options.trackIndex ?? 0;
 
     const newOverlay: TextOverlay = {
       id: `text_${Math.random().toString(36).substring(2, 9)}`,
       text: 'EDITAR TEXTO',
       startInTimeline,
       duration: 3,
+      trackIndex,
       x: 50,
       y: 75,
       style: {
@@ -609,20 +636,20 @@ export function useVideoEditor(canvasRef: React.RefObject<HTMLCanvasElement | nu
     } else if (type === 'audio') {
       const clip = audioClipsRef.current.find(c => c.id === id);
       if (!clip) return;
-      const { startInTimeline: deletedStart, duration: deletedDuration } = clip;
+      const { startInTimeline: deletedStart, duration: deletedDuration, trackIndex: deletedTrackIndex } = clip;
       const filtered = audioClipsRef.current.filter(c => c.id !== id);
       newAudioClips = filtered.map(c =>
-        c.startInTimeline > deletedStart
+        (c.trackIndex ?? 0) === (deletedTrackIndex ?? 0) && c.startInTimeline > deletedStart
           ? { ...c, startInTimeline: Math.max(0, c.startInTimeline - deletedDuration) }
           : c
       );
     } else {
       const overlay = textOverlaysRef.current.find(c => c.id === id);
       if (!overlay) return;
-      const { startInTimeline: deletedStart, duration: deletedDuration } = overlay;
+      const { startInTimeline: deletedStart, duration: deletedDuration, trackIndex: deletedTrackIndex } = overlay;
       const filtered = textOverlaysRef.current.filter(c => c.id !== id);
       newTextOverlays = filtered.map(c =>
-        c.startInTimeline > deletedStart
+        (c.trackIndex ?? 0) === (deletedTrackIndex ?? 0) && c.startInTimeline > deletedStart
           ? { ...c, startInTimeline: Math.max(0, c.startInTimeline - deletedDuration) }
           : c
       );

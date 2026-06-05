@@ -135,31 +135,6 @@ export default function InspectorPanel({
             />
           </div>
 
-          <h4 className="section-title" style={{ marginTop: '20px' }}>Transición</h4>
-
-          {selectedVideoClip.transition.type !== 'none' && (
-            <div className="property-group">
-              <div className="property-label">
-                <span>Duración</span>
-                <span>{selectedVideoClip.transition.duration.toFixed(1)}s</span>
-              </div>
-              <input
-                type="range"
-                min="0.1"
-                max="2.0"
-                step="0.1"
-                value={selectedVideoClip.transition.duration}
-                className="slider-custom"
-                onChange={(e) =>
-                  updateVideoClip(selectedVideoClip.id, {
-                    transition: { ...selectedVideoClip.transition, duration: parseFloat(e.target.value) },
-                  }, true)
-                }
-                onPointerUp={() => captureSnapshot()}
-              />
-            </div>
-          )}
-
           {/* Sección de Transformación */}
           <div>
             <h4 className="section-title" style={{ marginTop: '20px' }}>Transformación</h4>

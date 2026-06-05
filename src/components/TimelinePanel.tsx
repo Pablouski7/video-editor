@@ -11,6 +11,8 @@ interface TimelinePanelProps {
   updateVideoClip: (id: string, updates: Partial<VideoClip>, skipHistory?: boolean) => void;
   updateAudioClip: (id: string, updates: Partial<AudioClip>, skipHistory?: boolean) => void;
   updateTextOverlay: (id: string, updates: Partial<TextOverlay>, skipHistory?: boolean) => void;
+  addVideoClip: (assetId: string, options?: number | { startInTimeline?: number; trackIndex?: number }) => void;
+  addAudioClip: (assetId: string, options?: { startInTimeline?: number; trackIndex?: number }) => void;
   seek: (time: number) => void;
   setZoom: (zoom: number) => void;
   selectElement: (id: string | null, type: 'video' | 'audio' | 'text' | null) => void;
@@ -145,6 +147,8 @@ export default function TimelinePanel({
   updateVideoClip,
   updateAudioClip,
   updateTextOverlay,
+  addVideoClip,
+  addAudioClip,
   seek,
   setZoom,
   selectElement,
@@ -161,6 +165,7 @@ export default function TimelinePanel({
     mode: 'move' | 'trim-start' | 'trim-end';
     initialDuration: number;
     initialMediaStart: number;
+    initialTrackIndex: number;
   } | null>(null);
 
   const [snapLine, setSnapLine] = useState<number | null>(null);
@@ -204,6 +209,10 @@ export default function TimelinePanel({
         return points;
       };
 
+      const hoveredTrack = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest('.timeline-track') as HTMLElement | null;
+      const hoveredTrackType = hoveredTrack?.dataset.trackType as 'video' | 'audio' | 'text' | undefined;
+      const hoveredTrackIndex = hoveredTrack?.dataset.trackIndex ? Number(hoveredTrack.dataset.trackIndex) : dragState.initialTrackIndex;
+
       if (dragState.mode === 'move') {
         newStart = Math.max(0, dragState.initialStart + deltaTime);
 
@@ -226,11 +235,20 @@ export default function TimelinePanel({
         setSnapLine(snappedTime);
 
         if (dragState.type === 'video') {
-          updateVideoClip(dragState.id, { startInTimeline: Math.max(0, newStart) }, true);
+          updateVideoClip(dragState.id, {
+            startInTimeline: Math.max(0, newStart),
+            trackIndex: hoveredTrackType === 'video' ? hoveredTrackIndex : dragState.initialTrackIndex,
+          }, true);
         } else if (dragState.type === 'audio') {
-          updateAudioClip(dragState.id, { startInTimeline: Math.max(0, newStart) }, true);
+          updateAudioClip(dragState.id, {
+            startInTimeline: Math.max(0, newStart),
+            trackIndex: hoveredTrackType === 'audio' ? hoveredTrackIndex : dragState.initialTrackIndex,
+          }, true);
         } else if (dragState.type === 'text') {
-          updateTextOverlay(dragState.id, { startInTimeline: Math.max(0, newStart) }, true);
+          updateTextOverlay(dragState.id, {
+            startInTimeline: Math.max(0, newStart),
+            trackIndex: hoveredTrackType === 'text' ? hoveredTrackIndex : dragState.initialTrackIndex,
+          }, true);
         }
       } else if (dragState.mode === 'trim-end') {
         newDuration = Math.max(0.2, dragState.initialDuration + deltaTime);
@@ -327,6 +345,23 @@ export default function TimelinePanel({
     captureSnapshot,
   ]);
 
+  const videoTrackCount = Math.max(1, ...videoClips.map(c => (c.trackIndex ?? 0) + 1)) + 1;
+  const audioTrackCount = Math.max(1, ...audioClips.map(c => (c.trackIndex ?? 0) + 1)) + 1;
+  const textTrackCount = Math.max(1, ...textOverlays.map(c => (c.trackIndex ?? 0) + 1)) + 1;
+
+  const getDropPosition = (e: React.DragEvent<HTMLDivElement>) => {
+    const workspace = e.currentTarget;
+    const rect = workspace.getBoundingClientRect();
+    const x = e.clientX - rect.left + workspace.scrollLeft - 80;
+    const time = Math.max(0, x / timeline.zoom);
+    const track = (e.target as HTMLElement).closest('.timeline-track') as HTMLElement | null;
+    return {
+      time,
+      trackType: track?.dataset.trackType as 'video' | 'audio' | 'text' | undefined,
+      trackIndex: track?.dataset.trackIndex ? Number(track.dataset.trackIndex) : 0,
+    };
+  };
+
   return (
     <footer className="timeline-panel">
       <div className="timeline-toolbar">
@@ -377,6 +412,21 @@ export default function TimelinePanel({
         onWheel={(e) => {
           if (e.ctrlKey || e.metaKey) {
             setZoom(timeline.zoom - e.deltaY * 0.1);
+          }
+        }}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('application/x-veloedit-asset')) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          const rawAsset = e.dataTransfer.getData('application/x-veloedit-asset');
+          if (!rawAsset) return;
+          e.preventDefault();
+          const asset = JSON.parse(rawAsset) as { id: string; type: MediaAsset['type'] };
+          const drop = getDropPosition(e);
+          if ((asset.type === 'video' || asset.type === 'image') && (!drop.trackType || drop.trackType === 'video')) {
+            addVideoClip(asset.id, { startInTimeline: drop.time, trackIndex: drop.trackIndex });
+          } else if (asset.type === 'audio' && (!drop.trackType || drop.trackType === 'audio')) {
+            addAudioClip(asset.id, { startInTimeline: drop.time, trackIndex: drop.trackIndex });
           }
         }}
         onClick={(e) => {
@@ -493,11 +543,11 @@ export default function TimelinePanel({
           )}
 
           {/* Video Tracks — one row per trackIndex, plus one empty row for new overlays */}
-          {Array.from({ length: Math.max(1, Math.max(...videoClips.map(c => c.trackIndex + 1), 1)) + 1 }).map((_, trackIdx) => (
-            <div key={`video-track-${trackIdx}`} className="timeline-track">
+          {Array.from({ length: videoTrackCount }).map((_, trackIdx) => (
+            <div key={`video-track-${trackIdx}`} className="timeline-track" data-track-type="video" data-track-index={trackIdx}>
               <div className="track-label">{trackIdx === 0 ? 'Video' : `Overlay ${trackIdx}`}</div>
               <div className="track-content">
-                {videoClips.filter(c => c.trackIndex === trackIdx).map((clip) => (
+                {videoClips.filter(c => (c.trackIndex ?? 0) === trackIdx).map((clip) => (
                   <VideoClipItem
                     key={clip.id}
                     clip={clip}
@@ -527,6 +577,7 @@ export default function TimelinePanel({
                         mode: isLeftHandle ? 'trim-start' : isRightHandle ? 'trim-end' : 'move',
                         initialDuration: clip.duration,
                         initialMediaStart: clip.startInMedia,
+                        initialTrackIndex: clip.trackIndex ?? 0,
                       });
                     }}
                   />
@@ -535,11 +586,12 @@ export default function TimelinePanel({
             </div>
           ))}
 
-          {/* Track 2: Audio */}
-          <div className="timeline-track">
-            <div className="track-label">Audio</div>
+          {/* Audio Tracks */}
+          {Array.from({ length: audioTrackCount }).map((_, trackIdx) => (
+          <div key={`audio-track-${trackIdx}`} className="timeline-track" data-track-type="audio" data-track-index={trackIdx}>
+            <div className="track-label">{trackIdx === 0 ? 'Audio' : `Audio ${trackIdx + 1}`}</div>
             <div className="track-content">
-              {audioClips.map((clip) => (
+              {audioClips.filter(c => (c.trackIndex ?? 0) === trackIdx).map((clip) => (
                 <AudioClipItem
                   key={clip.id}
                   clip={clip}
@@ -569,18 +621,21 @@ export default function TimelinePanel({
                       mode: isLeftHandle ? 'trim-start' : isRightHandle ? 'trim-end' : 'move',
                       initialDuration: clip.duration,
                       initialMediaStart: clip.startInMedia,
+                      initialTrackIndex: clip.trackIndex ?? 0,
                     });
                   }}
                 />
               ))}
             </div>
           </div>
+          ))}
 
-          {/* Track 3: Text */}
-          <div className="timeline-track">
-            <div className="track-label">Texto</div>
+          {/* Text Tracks */}
+          {Array.from({ length: textTrackCount }).map((_, trackIdx) => (
+          <div key={`text-track-${trackIdx}`} className="timeline-track" data-track-type="text" data-track-index={trackIdx}>
+            <div className="track-label">{trackIdx === 0 ? 'Texto' : `Texto ${trackIdx + 1}`}</div>
             <div className="track-content">
-              {textOverlays.map((overlay) => (
+              {textOverlays.filter(c => (c.trackIndex ?? 0) === trackIdx).map((overlay) => (
                 <div
                   key={overlay.id}
                   className={`timeline-clip timeline-clip-text ${
@@ -613,6 +668,7 @@ export default function TimelinePanel({
                       mode: isLeftHandle ? 'trim-start' : isRightHandle ? 'trim-end' : 'move',
                       initialDuration: overlay.duration,
                       initialMediaStart: 0,
+                      initialTrackIndex: overlay.trackIndex ?? 0,
                     });
                   }}
                 >
@@ -623,6 +679,7 @@ export default function TimelinePanel({
               ))}
             </div>
           </div>
+          ))}
         </div>
       </div>
     </footer>

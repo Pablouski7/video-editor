@@ -1,8 +1,10 @@
 import { ChangeEvent, DragEvent, useRef, useEffect, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import { Play, Pause, SkipBack, Volume2, Type, Download, Undo } from 'lucide-react';
 
 import { useVideoEditor } from './hooks/useVideoEditor';
 import { exportVideoProject } from './utils/videoExporter';
+import { renderEditorFrame, normalizeTransition } from './utils/videoProcessor';
 import ContextMenu from './components/ContextMenu';
 import ExportModal from './components/ExportModal';
 import ExportSettingsModal, { ExportSettings } from './components/ExportSettingsModal';
@@ -10,7 +12,7 @@ import AssetPreviewModal from './components/AssetPreviewModal';
 import InspectorPanel from './components/InspectorPanel';
 import MediaSidebar from './components/MediaSidebar';
 import TimelinePanel from './components/TimelinePanel';
-import { MediaAsset } from './types/editor';
+import { MediaAsset, DEFAULT_TRANSFORM } from './types/editor';
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -65,6 +67,13 @@ export default function App() {
   const [exportAbortController, setExportAbortController] = useState<AbortController | null>(null);
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16' | '1:1'>('16:9');
   const [previewAsset, setPreviewAsset] = useState<MediaAsset | null>(null);
+  const [previewDrag, setPreviewDrag] = useState<null | { kind: 'text' | 'video'; id: string; startClientX: number; startClientY: number; startX: number; startY: number }>(null);
+
+  const canvasSize = aspectRatio === '16:9'
+    ? { width: 1280, height: 720 }
+    : aspectRatio === '9:16'
+      ? { width: 720, height: 1280 }
+      : { width: 1080, height: 1080 };
 
   const saveProject = () => {
     const projectData = {
@@ -117,9 +126,15 @@ export default function App() {
         }));
 
         setAssets(loadedAssets);
-        setVideoClips(data.videoClips || []);
-        setAudioClips(data.audioClips || []);
-        setTextOverlays(data.textOverlays || []);
+        setVideoClips((data.videoClips || []).map((clip: any) => ({
+          ...clip,
+          trackIndex: clip.trackIndex ?? 0,
+          clipType: clip.clipType ?? 'video',
+          transform: { ...DEFAULT_TRANSFORM, ...(clip.transform || {}) },
+          transition: normalizeTransition(clip.transition),
+        })));
+        setAudioClips((data.audioClips || []).map((clip: any) => ({ ...clip, trackIndex: clip.trackIndex ?? 0 })));
+        setTextOverlays((data.textOverlays || []).map((overlay: any) => ({ ...overlay, trackIndex: overlay.trackIndex ?? 0 })));
         setTimeline((prev) => ({
           ...prev,
           zoom: data.timeline?.zoom || prev.zoom,
@@ -161,7 +176,7 @@ export default function App() {
           e.preventDefault();
           deleteClip(timeline.selectedId, timeline.selectedType);
         }
-      } else if (e.code === 'KeyS') {
+      } else if (e.code === 'KeyS' && !e.ctrlKey && !e.metaKey) {
         if (timeline.selectedId && timeline.selectedType === 'video') {
           e.preventDefault();
           splitVideoClip(timeline.selectedId, timeline.currentTime);
@@ -188,6 +203,77 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [togglePlay, deleteClip, splitVideoClip, addMarker, timeline.selectedId, timeline.selectedType, timeline.currentTime, timeline.isPlaying, undo, redo, seek]);
+
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    canvas.width = canvasSize.width;
+    canvas.height = canvasSize.height;
+    renderEditorFrame(canvas, timeline.currentTime, videoClips, assets, textOverlays);
+  }, [canvasSize.width, canvasSize.height, aspectRatio]);
+
+  const handlePreviewPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!timeline.selectedId || !timeline.selectedType) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const xPct = ((e.clientX - rect.left) / rect.width) * 100;
+    const yPct = ((e.clientY - rect.top) / rect.height) * 100;
+
+    if (timeline.selectedType === 'text' && selectedTextOverlay) {
+      setPreviewDrag({ kind: 'text', id: selectedTextOverlay.id, startClientX: e.clientX, startClientY: e.clientY, startX: selectedTextOverlay.x, startY: selectedTextOverlay.y });
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } else if (timeline.selectedType === 'video' && selectedVideoClip) {
+      const pip = selectedVideoClip.pip ?? { x: xPct, y: yPct, scale: 0.3 };
+      setPreviewDrag({
+        kind: 'video',
+        id: selectedVideoClip.id,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startX: selectedVideoClip.trackIndex > 0 ? pip.x : selectedVideoClip.transform.panX,
+        startY: selectedVideoClip.trackIndex > 0 ? pip.y : selectedVideoClip.transform.panY,
+      });
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+  };
+
+  const handlePreviewPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!previewDrag) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const deltaPctX = ((e.clientX - previewDrag.startClientX) / rect.width) * 100;
+    const deltaPctY = ((e.clientY - previewDrag.startClientY) / rect.height) * 100;
+
+    if (previewDrag.kind === 'text' && selectedTextOverlay) {
+      updateTextOverlay(previewDrag.id, {
+        x: Math.max(0, Math.min(100, Math.round(previewDrag.startX + deltaPctX))),
+        y: Math.max(0, Math.min(100, Math.round(previewDrag.startY + deltaPctY))),
+      }, true);
+    } else if (previewDrag.kind === 'video' && selectedVideoClip) {
+      if (selectedVideoClip.trackIndex > 0) {
+        updateVideoClip(previewDrag.id, {
+          pip: {
+            ...(selectedVideoClip.pip ?? { scale: 0.3 }),
+            x: Math.max(0, Math.min(100, previewDrag.startX + deltaPctX)),
+            y: Math.max(0, Math.min(100, previewDrag.startY + deltaPctY)),
+          },
+        }, true);
+      } else {
+        updateVideoClip(previewDrag.id, {
+          transform: {
+            ...selectedVideoClip.transform,
+            panX: Math.max(-1, Math.min(1, previewDrag.startX + deltaPctX / 100)),
+            panY: Math.max(-1, Math.min(1, previewDrag.startY + deltaPctY / 100)),
+          },
+        }, true);
+      }
+    }
+  };
+
+  const handlePreviewPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!previewDrag) return;
+    setPreviewDrag(null);
+    e.currentTarget.releasePointerCapture(e.pointerId);
+    captureSnapshot();
+  };
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
@@ -344,6 +430,7 @@ export default function App() {
           onDrop={handleDrop}
           draggingAsset={draggingAsset}
           onPreviewAsset={setPreviewAsset}
+          captureSnapshot={captureSnapshot}
         />
 
         {/* Video Monitor Preview */}
@@ -366,7 +453,16 @@ export default function App() {
               aspectRatio: aspectRatio === '16:9' ? '16/9' : aspectRatio === '9:16' ? '9/16' : '1/1'
             }}
           >
-            <canvas ref={canvasRef} width={1280} height={720} className="preview-canvas" />
+            <canvas
+              ref={canvasRef}
+              width={canvasSize.width}
+              height={canvasSize.height}
+              className="preview-canvas"
+              onPointerDown={handlePreviewPointerDown}
+              onPointerMove={handlePreviewPointerMove}
+              onPointerUp={handlePreviewPointerUp}
+              onPointerCancel={handlePreviewPointerUp}
+            />
           </div>
           <div className="preview-controls">
             <div className="preview-controls-row">
@@ -390,7 +486,7 @@ export default function App() {
                 </button>
                 <button
                   className="btn btn-secondary btn-icon"
-                  onClick={addTextOverlay}
+                  onClick={() => addTextOverlay()}
                   title="Añadir Texto"
                 >
                   <Type size={16} />
@@ -427,6 +523,8 @@ export default function App() {
         updateVideoClip={updateVideoClip}
         updateAudioClip={updateAudioClip}
         updateTextOverlay={updateTextOverlay}
+        addVideoClip={addVideoClip}
+        addAudioClip={addAudioClip}
         seek={seek}
         setZoom={setZoom}
         selectElement={selectElement}

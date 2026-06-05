@@ -24,6 +24,23 @@ export interface VideoFilters {
 
 export type TransitionType = 'none' | 'fade-black' | 'crossfade' | 'slide-left' | 'zoom-in' | 'wipe-right' | 'push-up';
 
+export interface ClipTransitionEdge {
+  type: TransitionType;
+  duration: number;
+}
+
+export interface ClipTransition {
+  in: ClipTransitionEdge;
+  out: ClipTransitionEdge;
+}
+
+export type LegacyClipTransition = ClipTransitionEdge;
+
+export const DEFAULT_TRANSITION: ClipTransition = {
+  in: { type: 'none', duration: 0 },
+  out: { type: 'none', duration: 0 },
+};
+
 export interface ClipTransform {
   cropX: number;   // 0-1 (fraction of source video width, from left)
   cropY: number;   // 0-1 (fraction of height, from top)
@@ -49,10 +66,7 @@ export interface VideoClip {
   speed: number;           // playback speed multiplier (default 1)
   volume: number;          // clip volume (0 to 1)
   filters: VideoFilters;
-  transition: {
-    type: TransitionType;
-    duration: number;      // duration of transition at the start of this clip, in seconds
-  };
+  transition: ClipTransition | LegacyClipTransition; // Legacy format is normalized on load/render
   trackIndex: number;           // 0 = main track, 1+ = overlay/PiP (default 0)
   clipType: 'video' | 'image'; // default 'video'
   transform: ClipTransform;     // crop/pan/zoom, default DEFAULT_TRANSFORM
@@ -71,6 +85,7 @@ export interface AudioClip {
   duration: number;        // in seconds
   startInMedia: number;    // in seconds
   volume: number;          // volume multiplier (0 to 1)
+  trackIndex: number;      // audio layer index
 }
 
 export interface TextOverlay {
@@ -78,6 +93,7 @@ export interface TextOverlay {
   text: string;
   startInTimeline: number;
   duration: number;
+  trackIndex: number; // text layer index
   x: number; // 0 to 100 (% width)
   y: number; // 0 to 100 (% height)
   style: {
